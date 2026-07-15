@@ -28,7 +28,12 @@
     </section>
 
     <section class="paircol">
-      <h2 class="paircol__head">设计稿 <span class="paircol__count" id="designCount"></span></h2>
+      <h2 class="paircol__head">当前配对 <span class="paircol__count" id="pairCount"></span></h2>
+      <div class="pairslots" id="pairSlotList"></div>
+    </section>
+
+    <section class="paircol paircol--library">
+      <h2 class="paircol__head">设计库 <span class="paircol__count" id="designCount"></span></h2>
       <div class="dz" id="designDrop" tabindex="0" role="button" aria-label="上传设计稿：拖拽或点击选择 PNG/JPG">
         <strong>拖拽设计稿到这里</strong>，或点击选择（PNG / JPG，可多选）
         <input type="file" id="designInput" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden />

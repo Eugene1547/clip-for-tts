@@ -64,72 +64,132 @@ document.querySelectorAll('.stepper__btn').forEach((b) =>
 
 function designOf(file) { return D.designs.find((d) => d.file === file); }
 
-function suggestPairs() {
-  // 同标签自动建议：给还没配对的截图找同标签且未被占用的设计稿
-  const used = new Set([...pairMap.values()].filter(Boolean));
-  for (const s of D.screenshots) {
-    if (pairMap.get(s.file)) continue;
-    if (!s.label) continue;
-    const cand = D.designs.find((d) => d.label === s.label && !used.has(d.file));
-    if (cand) { pairMap.set(s.file, cand.file); used.add(cand.file); }
-  }
+function assignPair(shot, design) {
+  pairMap.set(shot, design || '');
+  renderPairStep();
 }
 
 function renderPairStep() {
-  $('#shotCount').textContent = `${D.screenshots.length} 张 · 已配对 ${[...pairMap.values()].filter(Boolean).length}`;
+  const pairedCount = [...pairMap.values()].filter(Boolean).length;
+  $('#shotCount').textContent = `${D.screenshots.length} 张`;
+  $('#pairCount').textContent = `已配对 ${pairedCount}`;
   $('#designCount').textContent = `${D.designs.length} 张`;
 
-  $('#shotList').innerHTML = D.screenshots.map((s) => {
-    const paired = pairMap.get(s.file) || '';
-    const options = ['<option value="">不配对（仅人工查看）</option>']
-      .concat(D.designs.map((d) =>
-        `<option value="${esc(d.file)}" ${d.file === paired ? 'selected' : ''}>${esc(d.file)}${d.label ? `（${esc(d.label)}）` : ''}</option>`));
-    return `
-      <div class="pairrow ${paired ? '' : 'pairrow--unpaired'}" data-shot="${esc(s.file)}">
+  $('#shotList').innerHTML = D.screenshots.map((s, i) => `
+      <div class="pairrow shotrow" data-shot="${esc(s.file)}">
+        <span class="pairrow__index">${i + 1}</span>
         <img class="pairrow__thumb" src="/data/${taskId}/keyframes/${encodeURIComponent(s.file)}" alt="" loading="lazy" data-zoom />
         <div class="pairrow__info">
-          <span class="pairrow__label ${s.label ? '' : 'pairrow__label--none'}">${esc(s.label || '无标签')}</span>
           <div class="pairrow__name">${esc(s.file)}</div>
-          ${paired ? '' : '<div class="pairrow__hint">未配对：仅支持人工查看</div>'}
+          <div class="pairrow__hint">${esc(s.label || '未使用标签配对')}</div>
         </div>
-        <select data-pairsel aria-label="选择配对的设计稿">${options.join('')}</select>
+      </div>`).join('') || '<div class="drawer__empty">该任务没有复核保留的截图</div>';
+
+  $('#pairSlotList').innerHTML = D.screenshots.map((s, i) => {
+    const paired = pairMap.get(s.file) || '';
+    const design = paired ? designOf(paired) : null;
+    return `
+      <div class="slotrow" data-shot="${esc(s.file)}">
+        <div class="slotbox ${paired ? 'slotbox--filled' : ''}" data-slot role="button" tabindex="0"
+             aria-label="为第 ${i + 1} 张截图选择设计稿">
+          ${design ? `
+            <img class="slotbox__thumb" src="/data/${taskId}/designs/${encodeURIComponent(design.file)}" alt="" loading="lazy" data-zoom />
+            <span class="slotbox__meta">
+              <strong>已配对</strong>
+              <small>${esc(design.file)}</small>
+            </span>
+            <button class="slotbox__option" data-slotmenu type="button" aria-label="配对操作" aria-expanded="false">⋯</button>
+            <div class="slotmenu" hidden>
+              <button type="button" data-unpair>移除配对</button>
+            </div>
+          ` : `
+            <span class="slotbox__empty">
+              <strong aria-hidden="true">+</strong>
+              <small>上传或拖入</small>
+            </span>
+          `}
+        </div>
       </div>`;
-  }).join('') || '<div class="drawer__empty">该任务没有复核保留的截图</div>';
+  }).join('') || '<div class="drawer__empty">暂无可配对截图</div>';
 
   $('#designList').innerHTML = D.designs.map((d) => {
-    const options = ['<option value="">未指定</option>']
-      .concat(D.label_options.map((l) =>
-        `<option ${l === d.label ? 'selected' : ''}>${esc(l)}</option>`));
+    const usedCount = D.screenshots.filter((s) => pairMap.get(s.file) === d.file).length;
     return `
-      <div class="pairrow" data-design="${esc(d.file)}">
-        <img class="pairrow__thumb" src="/data/${taskId}/designs/${encodeURIComponent(d.file)}" alt="" loading="lazy" data-zoom />
-        <div class="pairrow__info"><div class="pairrow__name">${esc(d.file)}</div></div>
-        <select data-labelsel aria-label="设计稿页面标签">${options.join('')}</select>
-      </div>`;
-  }).join('') || '<div class="drawer__empty">还没有设计稿，先上传</div>';
+      <article class="designcard ${usedCount ? 'designcard--used' : ''}" data-design="${esc(d.file)}" draggable="true">
+        <img class="designcard__thumb" src="/data/${taskId}/designs/${encodeURIComponent(d.file)}" alt="" loading="lazy" data-zoom />
+        <div class="designcard__info">
+          <strong>${esc(d.file)}</strong>
+          <span>${usedCount ? `已配 ${usedCount} 张` : '可拖拽配对'}</span>
+        </div>
+      </article>`;
+  }).join('') || '<div class="drawer__empty">还没有设计稿，先上传到设计库</div>';
 
   const unpaired = D.screenshots.filter((s) => !pairMap.get(s.file)).length;
-  $('#pairHint').textContent = unpaired ? `${unpaired} 张截图未配对，将仅支持人工查看` : '';
+  $('#pairHint').textContent = unpaired ? `${unpaired} 张截图未配对，将不会进入机器对比` : '';
 }
 
-$('#shotList').addEventListener('change', (e) => {
-  const sel = e.target.closest('[data-pairsel]');
-  if (!sel) return;
-  const shot = sel.closest('.pairrow').dataset.shot;
-  // 一张设计稿只能配一张截图：从其他截图上解除
-  if (sel.value) {
-    for (const [k, v] of pairMap) if (v === sel.value && k !== shot) pairMap.set(k, '');
+$('#pairSlotList').addEventListener('click', (e) => {
+  if (e.target.closest('[data-zoom]')) return;
+  const menuBtn = e.target.closest('[data-slotmenu]');
+  if (menuBtn) {
+    const menu = menuBtn.nextElementSibling;
+    const willOpen = menu.hidden;
+    closeSlotMenus(menu);
+    menu.hidden = !willOpen;
+    menuBtn.setAttribute('aria-expanded', String(willOpen));
+    return;
   }
-  pairMap.set(shot, sel.value);
-  renderPairStep();
+  const clear = e.target.closest('[data-unpair]');
+  if (clear) {
+    assignPair(clear.closest('.slotrow').dataset.shot, '');
+    return;
+  }
+  const slot = e.target.closest('[data-slot]');
+  if (!slot) return;
+  pendingUploadShot = slot.closest('.slotrow').dataset.shot;
+  designInput.click();
 });
 
-$('#designList').addEventListener('change', (e) => {
-  const sel = e.target.closest('[data-labelsel]');
-  if (!sel) return;
-  designOf(sel.closest('.pairrow').dataset.design).label = sel.value;
-  suggestPairs();
-  renderPairStep();
+function closeSlotMenus(exceptMenu) {
+  $('#pairSlotList').querySelectorAll('.slotmenu').forEach((menu) => {
+    if (menu === exceptMenu) return;
+    menu.hidden = true;
+    menu.previousElementSibling?.setAttribute('aria-expanded', 'false');
+  });
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.slotbox')) closeSlotMenus();
+});
+
+$('#pairSlotList').addEventListener('dragover', (e) => {
+  const row = e.target.closest('.slotrow');
+  if (!row) return;
+  e.preventDefault();
+  row.querySelector('.slotbox')?.classList.add('slotbox--over');
+});
+$('#pairSlotList').addEventListener('dragleave', (e) => {
+  e.target.closest('.slotrow')?.querySelector('.slotbox')?.classList.remove('slotbox--over');
+});
+$('#pairSlotList').addEventListener('drop', (e) => {
+  const row = e.target.closest('.slotrow');
+  if (!row) return;
+  e.preventDefault();
+  row.querySelector('.slotbox')?.classList.remove('slotbox--over');
+  const design = e.dataTransfer.getData('text/plain');
+  if (design) {
+    if (!designOf(design)) { showToast('请从右侧设计库拖入设计稿'); return; }
+    assignPair(row.dataset.shot, design);
+  } else if (e.dataTransfer.files?.length) {
+    uploadDesigns(e.dataTransfer.files, row.dataset.shot);
+  }
+});
+
+$('#designList').addEventListener('dragstart', (e) => {
+  const card = e.target.closest('[data-design]');
+  if (!card) return;
+  e.dataTransfer.setData('text/plain', card.dataset.design);
+  e.dataTransfer.effectAllowed = 'copyMove';
 });
 
 // 缩略图点击放大
@@ -146,9 +206,10 @@ document.addEventListener('click', (e) => {
 /* 设计稿上传 */
 const designDrop = $('#designDrop');
 const designInput = $('#designInput');
-designDrop.addEventListener('click', () => designInput.click());
+let pendingUploadShot = '';
+designDrop.addEventListener('click', () => { pendingUploadShot = ''; designInput.click(); });
 designDrop.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); designInput.click(); }
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pendingUploadShot = ''; designInput.click(); }
 });
 ['dragenter', 'dragover'].forEach((ev) => designDrop.addEventListener(ev, (e) => {
   e.preventDefault(); designDrop.classList.add('dz--over');
@@ -157,9 +218,13 @@ designDrop.addEventListener('keydown', (e) => {
   e.preventDefault(); designDrop.classList.remove('dz--over');
 }));
 designDrop.addEventListener('drop', (e) => uploadDesigns(e.dataTransfer.files));
-designInput.addEventListener('change', () => { uploadDesigns(designInput.files); designInput.value = ''; });
+designInput.addEventListener('change', () => {
+  uploadDesigns(designInput.files, pendingUploadShot);
+  pendingUploadShot = '';
+  designInput.value = '';
+});
 
-async function uploadDesigns(fileList) {
+async function uploadDesigns(fileList, targetShot = '') {
   const files = [...fileList].filter((f) => /\.(png|jpe?g)$/i.test(f.name));
   if (!files.length) { showToast('只支持 PNG / JPG'); return; }
   const fd = new FormData();
@@ -168,8 +233,11 @@ async function uploadDesigns(fileList) {
   try {
     const res = await api(`/api/tasks/${taskId}/designs`, { method: 'POST', body: fd });
     D.designs = res.designs;
-    suggestPairs();
-    renderPairStep();
+    if (targetShot && res.saved?.[0]) {
+      assignPair(targetShot, res.saved[0]);
+    } else {
+      renderPairStep();
+    }
     setSave('saved');
   } catch (err) {
     setSave('error');
@@ -522,7 +590,6 @@ $('#btnReport').addEventListener('click', async () => {
   savedPairs = D.pairs;
   pairMap = new Map(D.screenshots.map((s) => [s.file, '']));
   savedPairs.forEach((p) => pairMap.set(p.screenshot_file, p.design_file));
-  suggestPairs();
   renderPairStep();
   await loadIssues();
   if (D.task.status === 'report_generated') $('#btnReport').textContent = '已生成（报告页建设中）';
