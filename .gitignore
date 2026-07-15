@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node dependencies
+review-ui/node_modules/
+
+# Local runtime storage and generated outputs
+data/
+out/
+frames/
+keyframes/
+manifest.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Uploaded videos and extracted images
+*.mp4
+*.mov
+*.jpg
+*.jpeg
+*.png
+*.webp
+
+# System / editor files
+.DS_Store
+.idea/
+.vscode/

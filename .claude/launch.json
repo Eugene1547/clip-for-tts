@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "review",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "/Users/bytedance/Documents/TTS New Market Tool/review.py",
+        "--dir",
+        ".",
+        "--port",
+        "8765",
+        "--no-browser"
+      ],
+      "port": 8765
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+# 拆解管线
+Pillow>=10.0
+imagehash>=4.3
+# 可选：系统没有 ffmpeg 时提供自带的 ffmpeg 二进制
+imageio-ffmpeg>=0.5
+
+# 走查任务台（app.py）
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
