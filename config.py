@@ -21,3 +21,9 @@ DATA_DIR = os.path.abspath(os.path.expanduser(
     os.environ.get("TTS_TOOL_DATA_DIR", default_data_dir())
 ))
 DB_PATH = os.path.join(DATA_DIR, "tasks.db")
+EXPORT_DIR = os.path.abspath(os.path.expanduser(
+    os.environ.get(
+        "TTS_TOOL_EXPORT_DIR",
+        os.path.join("~/Downloads", "TTS New Market Exports"),
+    )
+))

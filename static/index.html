@@ -30,13 +30,15 @@
     <section class="filters">
       <select id="filterMarket" aria-label="按市场筛选">
         <option value="">全部市场</option>
-        <option>SA</option><option>AE</option><option>EG</option><option>BR</option>
+        <option>GLOBAL</option><option>US</option><option>UK</option>
+        <option>EU</option><option>JP</option><option>DE</option>
       </select>
       <select id="filterStage" aria-label="按阶段筛选">
         <option value="">全部阶段</option>
         <option value="processing">拆解中</option>
         <option value="pending_review">待复核</option>
         <option value="reviewed">复核完成</option>
+        <option value="report_generated">报告已生成</option>
         <option value="failed">失败</option>
       </select>
       <input type="search" id="filterName" placeholder="搜索项目名…" aria-label="按项目名搜索" />
@@ -59,10 +61,11 @@
       <div id="nameList"></div>
 
       <div class="modal__row">
-        <label>目标市场 <span class="req">*</span>
-          <select name="market" id="fMarket" required>
-            <option value="" disabled selected>请选择</option>
-            <option>SA</option><option>AE</option><option>EG</option><option>BR</option>
+        <label>目标市场
+          <select name="market" id="fMarket">
+            <option value="GLOBAL" selected>GLOBAL</option>
+            <option>US</option><option>UK</option><option>EU</option>
+            <option>JP</option><option>DE</option>
           </select>
         </label>
         <label>所属路径
@@ -87,6 +90,32 @@
       <footer class="modal__foot">
         <button type="button" class="btn" id="btnCancel">取消</button>
         <button type="submit" class="btn btn--primary" id="btnSubmit">开始拆解</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 导出图片弹层 -->
+  <dialog id="exportModal" class="modal modal--export">
+    <form id="exportForm" method="dialog">
+      <h2>导出图片</h2>
+      <p class="modal__file" id="exportIntro">将导出复核保留的图片，并按当前顺序命名。</p>
+      <div class="exportbar">
+        <label class="checkline">
+          <input type="checkbox" id="exportSelectAll" checked />
+          全选
+        </label>
+        <span id="exportCount">0 张已选择</span>
+      </div>
+      <div id="exportList" class="exportlist"></div>
+      <p class="modal__error" id="exportError" role="alert" hidden></p>
+      <div class="exportResult" id="exportResult" hidden>
+        <strong>导出完成</strong>
+        <p id="exportPath"></p>
+        <button type="button" class="btn" id="btnOpenExport">在 Finder 中打开</button>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn" id="btnCancelExport">取消</button>
+        <button type="submit" class="btn btn--primary" id="btnDoExport">导出</button>
       </footer>
     </form>
   </dialog>

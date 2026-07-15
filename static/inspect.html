@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>走查工作台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/inspect.css" />
+</head>
+<body class="inspect-body">
+  <header class="ihead">
+    <a class="ihead__back" href="/">← 任务台</a>
+    <h1 class="ihead__title" id="taskName">走查工作台</h1>
+    <nav class="stepper" aria-label="走查步骤">
+      <button class="stepper__btn" data-step="pair" aria-current="step">① 配对设置</button>
+      <span class="stepper__bar" aria-hidden="true"></span>
+      <button class="stepper__btn" data-step="compare">② 对比走查</button>
+    </nav>
+    <span class="ihead__spacer"></span>
+    <span class="savestate" id="saveState" aria-live="polite"></span>
+  </header>
+
+  <!-- 步骤一：配对设置 -->
+  <main class="ipair" id="stepPair">
+    <section class="paircol">
+      <h2 class="paircol__head">页面截图 <span class="paircol__count" id="shotCount"></span></h2>
+      <div class="shotlist" id="shotList"></div>
+    </section>
+
+    <section class="paircol">
+      <h2 class="paircol__head">设计稿 <span class="paircol__count" id="designCount"></span></h2>
+      <div class="dz" id="designDrop" tabindex="0" role="button" aria-label="上传设计稿：拖拽或点击选择 PNG/JPG">
+        <strong>拖拽设计稿到这里</strong>，或点击选择（PNG / JPG，可多选）
+        <input type="file" id="designInput" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden />
+      </div>
+      <label class="figma">Figma 链接 <span class="figma__soon">即将支持解析，本期仅保存</span>
+        <input type="url" id="figmaUrl" placeholder="https://www.figma.com/…" />
+      </label>
+      <div class="designlist" id="designList"></div>
+    </section>
+
+    <footer class="ipair__foot">
+      <span class="ipair__hint" id="pairHint"></span>
+      <button class="btn btn--primary" id="btnSavePairs">保存配对，进入对比走查</button>
+    </footer>
+  </main>
+
+  <!-- 步骤二：对比走查 -->
+  <main class="icompare" id="stepCompare" hidden>
+    <div class="cbar">
+      <div class="cbar__pair">
+        <button class="btn" id="prevPair" aria-label="上一页">←</button>
+        <span class="cbar__label" id="pairLabel">—</span>
+        <button class="btn" id="nextPair" aria-label="下一页">→</button>
+      </div>
+      <div class="cbar__modes" role="group" aria-label="视图模式">
+        <button class="modebtn" data-mode="side">并排</button>
+        <button class="modebtn" data-mode="overlay">叠加</button>
+        <button class="modebtn" data-mode="diff">差异标注</button>
+      </div>
+      <label class="cbar__opacity" id="opacityWrap" hidden>
+        透明度
+        <input type="range" id="opacity" min="0" max="100" value="50" />
+        <span id="opacityVal">50%</span>
+      </label>
+      <span class="cbar__spacer"></span>
+      <button class="btn" id="btnZoomReset" title="重置缩放">1:1</button>
+      <button class="btn" id="btnDrawer" aria-expanded="true">问题清单</button>
+    </div>
+
+    <div class="cwrap">
+      <div class="canvas" id="canvas">
+        <div class="notice" id="longNotice" hidden>长页面暂仅支持人工对比，机器标注已隐藏</div>
+        <div class="panel" id="panelLeft">
+          <div class="panel__tag">截图</div>
+          <div class="stage" id="stageLeft"></div>
+        </div>
+        <div class="panel" id="panelRight">
+          <div class="panel__tag">设计稿</div>
+          <div class="stage" id="stageRight"></div>
+        </div>
+      </div>
+
+      <aside class="drawer" id="drawer">
+        <div class="drawer__stats" id="issueStats"></div>
+        <div class="drawer__list" id="issueList"></div>
+        <div class="drawer__foot">
+          <button class="btn" id="btnManualIssue">＋ 手动添加问题</button>
+          <button class="btn btn--primary" id="btnReport">生成走查报告</button>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- 差异详情卡 -->
+  <div class="diffcard" id="diffCard" hidden>
+    <div class="diffcard__head">
+      <strong id="dcTitle"></strong>
+      <button class="diffcard__close" id="dcClose" aria-label="关闭">✕</button>
+    </div>
+    <dl class="diffcard__meta">
+      <dt>设计稿值</dt><dd id="dcExpected"></dd>
+      <dt>实测值</dt><dd id="dcMeasured"></dd>
+      <dt>置信度</dt><dd id="dcConfidence"></dd>
+    </dl>
+    <div class="diffcard__confirm">
+      <div class="sevpick" role="radiogroup" aria-label="严重等级">
+        <label><input type="radio" name="dcSev" value="P1" /> P1</label>
+        <label><input type="radio" name="dcSev" value="P2" checked /> P2</label>
+      </div>
+      <input type="text" id="dcNote" placeholder="备注（可选）" maxlength="120" />
+    </div>
+    <div class="diffcard__actions">
+      <button class="btn btn--primary" id="dcConfirm">确认为问题</button>
+      <select id="dcIgnoreReason" aria-label="忽略原因">
+        <option value="动态内容">动态内容</option>
+        <option value="可接受差异">可接受差异</option>
+        <option value="测量错误">测量错误</option>
+      </select>
+      <button class="btn" id="dcIgnore">忽略</button>
+    </div>
+  </div>
+
+  <!-- 手动添加问题 -->
+  <dialog class="modal" id="manualModal">
+    <form id="manualForm" method="dialog">
+      <h2>手动添加问题</h2>
+      <label>页面
+        <select id="miPage"></select>
+      </label>
+      <label>问题描述
+        <input type="text" id="miDesc" maxlength="200" required placeholder="如：首页搜索框圆角与设计稿不一致" />
+      </label>
+      <label>严重等级
+        <select id="miSev"><option>P1</option><option selected>P2</option></select>
+      </label>
+      <p class="modal__error" id="miError" role="alert" hidden></p>
+      <footer class="modal__foot">
+        <button type="button" class="btn" id="miCancel">取消</button>
+        <button type="submit" class="btn btn--primary">添加</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/static/inspect.js"></script>
+</body>
+</html>

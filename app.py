@@ -6,25 +6,30 @@
 
 import json
 import os
+import random
+import re
 import shutil
 import sqlite3
+import subprocess
 import threading
+import traceback
 import uuid
 from datetime import datetime
+from typing import List
 
 import uvicorn
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from config import DATA_DIR, DB_PATH
+from config import DATA_DIR, DB_PATH, EXPORT_DIR
 from extract import run_pipeline
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE, "static")
 REVIEW_DIST = os.path.join(BASE, "review-ui", "dist")
 
-MARKETS = {"SA", "AE", "EG", "BR"}
+MARKETS = {"GLOBAL", "US", "UK", "EU", "JP", "DE"}
 FLOWS = {"下单流程", "售后流程", "搜索流程", "直播间流程", "未指定"}
 ALLOWED_EXT = {".mp4", ".mov"}
 
@@ -43,6 +48,14 @@ async def no_cache(request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request, exc):
+    """本地工具：把真实错误透出给前端，避免只看到干巴巴的 HTTP 500。"""
+    traceback.print_exc()
+    return JSONResponse(status_code=500,
+                        content={"detail": f"{type(exc).__name__}: {exc}"})
 
 
 # ---------- 数据库 ----------
@@ -74,6 +87,39 @@ def init_db():
                 result_dir  TEXT NOT NULL
             )
         """)
+        # 走查工作台：设计稿 / 配对 / 机器差异 / 问题清单
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS designs (
+                task_id TEXT NOT NULL, file TEXT NOT NULL, label TEXT DEFAULT '',
+                PRIMARY KEY (task_id, file)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS pairs (
+                id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
+                screenshot_file TEXT NOT NULL, design_file TEXT,
+                page_label TEXT, status TEXT NOT NULL DEFAULT 'paired'
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS diffs (
+                id TEXT PRIMARY KEY, pair_id TEXT NOT NULL, task_id TEXT NOT NULL,
+                type TEXT, bbox_screenshot TEXT, bbox_design TEXT,
+                expected REAL, measured REAL, unit TEXT DEFAULT 'pt', confidence REAL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                severity TEXT, note TEXT, ignore_reason TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS issues (
+                id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
+                pair_id TEXT, diff_id TEXT,
+                page_label TEXT, description TEXT NOT NULL,
+                severity TEXT NOT NULL, note TEXT,
+                source TEXT NOT NULL DEFAULT 'machine',
+                created_at TEXT NOT NULL
+            )
+        """)
 
 
 def task_row(task_id):
@@ -90,6 +136,34 @@ def update_task(task_id, **fields):
         conn.execute(f"UPDATE tasks SET {cols} WHERE id = ?", (*fields.values(), task_id))
 
 
+def task_dir_of(task_id):
+    return os.path.join(DATA_DIR, task_id)
+
+
+def safe_export_name(name):
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff.-]+", "-", name.strip(), flags=re.UNICODE)
+    return cleaned.strip(".-")[:80] or "export"
+
+
+def unique_dir(parent, name):
+    path = os.path.join(parent, name)
+    if not os.path.exists(path):
+        return path
+    for i in range(2, 1000):
+        candidate = os.path.join(parent, f"{name}-{i}")
+        if not os.path.exists(candidate):
+            return candidate
+    raise RuntimeError("无法创建唯一导出目录")
+
+
+def load_task_manifest(task_id):
+    path = manifest_path_of(task_id)
+    if not os.path.isfile(path):
+        raise HTTPException(404, "manifest_not_found")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 # ---------- 后台拆解 ----------
 
 def find_video(task_dir):
@@ -100,7 +174,7 @@ def find_video(task_dir):
 
 
 def process_task(task_id):
-    task_dir = os.path.join(DATA_DIR, task_id)
+    task_dir = task_dir_of(task_id)
     try:
         video = find_video(task_dir)
         if not video:
@@ -123,7 +197,7 @@ async def create_task(
     background: BackgroundTasks,
     file: UploadFile = File(...),
     name: str = Form(""),
-    market: str = Form(...),
+    market: str = Form("GLOBAL"),
     flow: str = Form(""),
     version: str = Form(""),
     figma_url: str = Form(""),
@@ -131,13 +205,14 @@ async def create_task(
     ext = os.path.splitext(file.filename or "")[1].lower()
     if ext not in ALLOWED_EXT:
         raise HTTPException(400, "只支持 mp4 / mov 文件")
+    market = (market or "GLOBAL").strip().upper()
     if market not in MARKETS:
         raise HTTPException(400, f"目标市场必须是 {'/'.join(sorted(MARKETS))} 之一")
     if flow and flow not in FLOWS:
         raise HTTPException(400, "所属路径不合法")
 
     task_id = uuid.uuid4().hex[:12]
-    task_dir = os.path.join(DATA_DIR, task_id)
+    task_dir = task_dir_of(task_id)
     os.makedirs(task_dir, exist_ok=True)
     with open(os.path.join(task_dir, f"source{ext}"), "wb") as out:
         shutil.copyfileobj(file.file, out)
@@ -179,11 +254,356 @@ def retry_task(task_id: str, background: BackgroundTasks):
     return task_row(task_id)
 
 
+@app.delete("/tasks/{task_id}")
+def delete_task(task_id: str):
+    with db() as conn:
+        deleted = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,)).rowcount
+        for table in ("designs", "pairs", "diffs", "issues"):
+            conn.execute(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
+    shutil.rmtree(task_dir_of(task_id), ignore_errors=True)
+    return {"ok": True, "deleted": deleted}
+
+
+@app.post("/tasks/{task_id}/export")
+async def export_task_images(task_id: str, request: Request):
+    task = task_row(task_id)
+    if task["status"] != "reviewed":
+        raise HTTPException(400, "只有复核完成的任务可以导出图片")
+
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(400, "invalid json")
+    selected = set(body.get("filenames") or [])
+
+    manifest = load_task_manifest(task_id)
+    ordered = [
+        k for k in manifest.get("keyframes", [])
+        if (k.get("review") or {}).get("status") == "kept"
+        and (not selected or k.get("filename") in selected)
+    ]
+    if not ordered:
+        raise HTTPException(400, "没有可导出的图片")
+
+    os.makedirs(EXPORT_DIR, exist_ok=True)
+    folder_name = safe_export_name(
+        f"{task['name']}-{datetime.now():%Y%m%d-%H%M%S}"
+    )
+    export_dir = unique_dir(EXPORT_DIR, folder_name)
+    os.makedirs(export_dir, exist_ok=False)
+
+    keyframes_dir = os.path.join(task_dir_of(task_id), "keyframes")
+    exported = []
+    for i, keyframe in enumerate(ordered, start=1):
+        filename = keyframe.get("filename", "")
+        if "/" in filename or "\\" in filename or ".." in filename:
+            continue
+        src = os.path.join(keyframes_dir, filename)
+        if not os.path.isfile(src):
+            continue
+        ext = os.path.splitext(filename)[1].lower() or ".jpg"
+        dest_name = f"{i:03d}{ext}"
+        dest = os.path.join(export_dir, dest_name)
+        shutil.copy2(src, dest)
+        exported.append(dest_name)
+
+    if not exported:
+        shutil.rmtree(export_dir, ignore_errors=True)
+        raise HTTPException(400, "选中的图片文件不存在")
+    return {"ok": True, "count": len(exported), "export_dir": export_dir, "files": exported}
+
+
+@app.post("/exports/open")
+async def open_export_dir(request: Request):
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(400, "invalid json")
+    path = os.path.abspath(os.path.expanduser(body.get("path") or ""))
+    export_root = os.path.abspath(EXPORT_DIR)
+    if not path.startswith(export_root + os.sep) or not os.path.isdir(path):
+        raise HTTPException(400, "导出目录不合法")
+    if os.name == "posix":
+        opener = "open" if os.uname().sysname == "Darwin" else "xdg-open"
+        subprocess.Popen([opener, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif os.name == "nt":
+        os.startfile(path)  # type: ignore[attr-defined]
+    return {"ok": True}
+
+
+# ---------- 走查工作台 ----------
+
+ALLOWED_IMG_EXT = {".png", ".jpg", ".jpeg"}
+DIFF_TYPES = ["spacing", "margin", "alignment"]
+DIFF_TYPE_CN = {"spacing": "间距", "margin": "边距", "alignment": "对齐"}
+DIFF_STATUSES = {"pending", "confirmed", "ignored"}
+
+
+def pair_row(pair_id):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM pairs WHERE id = ?", (pair_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "配对不存在")
+    return dict(row)
+
+
+def ensure_mock_diffs(pair):
+    """mock 对比引擎：每个配对首次请求时生成 3-5 条确定性的假差异并落库。
+
+    契约即正式版；换真实引擎时只需替换本函数的数据来源。
+    """
+    with db() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM diffs WHERE pair_id = ?", (pair["id"],)).fetchone()[0]
+        if n:
+            return
+        rng = random.Random(pair["id"])  # 同一配对每次生成相同差异
+        rows = []
+        for _ in range(rng.randint(3, 5)):
+            x, y = rng.uniform(0.06, 0.68), rng.uniform(0.06, 0.76)
+            w, h = rng.uniform(0.10, 0.24), rng.uniform(0.04, 0.10)
+            dx, dy = rng.uniform(-0.03, 0.03), rng.uniform(-0.03, 0.03)
+            expected = rng.choice([8, 12, 16, 20, 24, 32])
+            rows.append((
+                f"d_{uuid.uuid4().hex[:8]}", pair["id"], pair["task_id"],
+                rng.choice(DIFF_TYPES),
+                json.dumps([round(x, 3), round(y, 3), round(w, 3), round(h, 3)]),
+                json.dumps([round(min(max(x + dx, 0.02), 0.74), 3),
+                            round(min(max(y + dy, 0.02), 0.82), 3),
+                            round(w, 3), round(h, 3)]),
+                expected, expected + rng.choice([-8, -6, -4, 4, 6, 8, 10]),
+                "pt", round(rng.uniform(0.7, 0.97), 2), "pending",
+            ))
+        conn.executemany(
+            "INSERT INTO diffs (id, pair_id, task_id, type, bbox_screenshot, bbox_design,"
+            " expected, measured, unit, confidence, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            rows)
+
+
+def diff_as_json(row):
+    return {
+        "id": row["id"],
+        "type": row["type"],
+        "bbox_screenshot": json.loads(row["bbox_screenshot"]),
+        "bbox_design": json.loads(row["bbox_design"]),
+        "expected": row["expected"], "measured": row["measured"], "unit": row["unit"],
+        "confidence": row["confidence"],
+        "status": row["status"],
+        "severity": row["severity"], "note": row["note"], "ignore_reason": row["ignore_reason"],
+    }
+
+
+@app.get("/inspect/{task_id}")
+def inspect_page(task_id: str):
+    task_row(task_id)
+    return FileResponse(os.path.join(STATIC_DIR, "inspect.html"))
+
+
+@app.get("/api/tasks/{task_id}/inspect-data")
+def inspect_data(task_id: str):
+    task = task_row(task_id)
+    manifest = load_task_manifest(task_id)
+    screenshots, labels = [], []
+    for k in manifest.get("keyframes", []):
+        review = k.get("review") or {}
+        if review.get("status") != "kept":
+            continue
+        label = (review.get("labels") or [""])[0]
+        screenshots.append({"file": k["filename"], "label": label})
+        if label and label not in labels:
+            labels.append(label)
+    with db() as conn:
+        designs = [dict(r) for r in conn.execute(
+            "SELECT file, label FROM designs WHERE task_id = ? ORDER BY file", (task_id,))]
+        pairs = [dict(r) for r in conn.execute(
+            "SELECT * FROM pairs WHERE task_id = ?", (task_id,))]
+    return {"task": task, "screenshots": screenshots, "designs": designs,
+            "pairs": pairs, "label_options": labels}
+
+
+@app.post("/api/tasks/{task_id}/designs")
+async def upload_designs(task_id: str, files: List[UploadFile] = File(...)):
+    task_row(task_id)
+    designs_dir = os.path.join(task_dir_of(task_id), "designs")
+    os.makedirs(designs_dir, exist_ok=True)
+    saved = []
+    for f in files:
+        ext = os.path.splitext(f.filename or "")[1].lower()
+        if ext not in ALLOWED_IMG_EXT:
+            continue
+        stem = safe_export_name(os.path.splitext(os.path.basename(f.filename))[0])
+        name = f"{stem}{ext}"
+        i = 2
+        while os.path.exists(os.path.join(designs_dir, name)):
+            name = f"{stem}-{i}{ext}"
+            i += 1
+        with open(os.path.join(designs_dir, name), "wb") as out:
+            shutil.copyfileobj(f.file, out)
+        saved.append(name)
+    with db() as conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO designs (task_id, file, label) VALUES (?, ?, '')",
+            [(task_id, n) for n in saved])
+        designs = [dict(r) for r in conn.execute(
+            "SELECT file, label FROM designs WHERE task_id = ? ORDER BY file", (task_id,))]
+    return {"saved": saved, "designs": designs}
+
+
+@app.put("/api/tasks/{task_id}/pairs")
+async def save_pairs(task_id: str, request: Request):
+    """整体保存配对设置：设计稿标签、figma 链接、配对关系。
+
+    已存在且截图/设计稿都没变的配对保留原 id（其差异记录不丢）；其余重建。
+    """
+    task_row(task_id)
+    try:
+        body = json.loads(await request.body())
+    except ValueError:
+        raise HTTPException(400, "invalid json")
+
+    with db() as conn:
+        if "figma_url" in body:
+            conn.execute("UPDATE tasks SET figma_url = ? WHERE id = ?",
+                         ((body.get("figma_url") or "").strip(), task_id))
+        for d in body.get("designs", []):
+            conn.execute("UPDATE designs SET label = ? WHERE task_id = ? AND file = ?",
+                         (d.get("label", ""), task_id, d.get("file", "")))
+
+        old = {(r["screenshot_file"], r["design_file"]): dict(r) for r in conn.execute(
+            "SELECT * FROM pairs WHERE task_id = ?", (task_id,))}
+        new_keys = set()
+        result = []
+        for p in body.get("pairs", []):
+            key = (p.get("screenshot_file"), p.get("design_file"))
+            if not key[0] or not key[1]:
+                continue
+            new_keys.add(key)
+            if key in old:
+                conn.execute("UPDATE pairs SET page_label = ? WHERE id = ?",
+                             (p.get("page_label", ""), old[key]["id"]))
+                old[key]["page_label"] = p.get("page_label", "")
+                result.append(old[key])
+            else:
+                pid = f"p_{uuid.uuid4().hex[:8]}"
+                conn.execute(
+                    "INSERT INTO pairs (id, task_id, screenshot_file, design_file, page_label)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (pid, task_id, key[0], key[1], p.get("page_label", "")))
+                result.append({"id": pid, "task_id": task_id, "screenshot_file": key[0],
+                               "design_file": key[1], "page_label": p.get("page_label", ""),
+                               "status": "paired"})
+        # 被解除的配对连同其机器差异一起删除（已确认的问题保留在 issues 表）
+        for key, row in old.items():
+            if key not in new_keys:
+                conn.execute("DELETE FROM pairs WHERE id = ?", (row["id"],))
+                conn.execute("DELETE FROM diffs WHERE pair_id = ?", (row["id"],))
+    return {"pairs": result}
+
+
+@app.get("/api/pairs/{pair_id}/diffs")
+def get_pair_diffs(pair_id: str):
+    pair = pair_row(pair_id)
+    ensure_mock_diffs(pair)
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM diffs WHERE pair_id = ?", (pair_id,)).fetchall()
+    return {"engine_version": "mock-0.1", "diffs": [diff_as_json(r) for r in rows]}
+
+
+@app.patch("/api/diffs/{diff_id}")
+async def patch_diff(diff_id: str, request: Request):
+    try:
+        body = json.loads(await request.body())
+    except ValueError:
+        raise HTTPException(400, "invalid json")
+    status = body.get("status")
+    if status not in DIFF_STATUSES:
+        raise HTTPException(400, f"status 必须是 {'/'.join(sorted(DIFF_STATUSES))} 之一")
+    if status == "confirmed" and body.get("severity") not in ("P1", "P2"):
+        raise HTTPException(400, "确认问题必须选择严重等级 P1/P2")
+
+    with db() as conn:
+        row = conn.execute("SELECT * FROM diffs WHERE id = ?", (diff_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "差异不存在")
+        diff = dict(row)
+        conn.execute(
+            "UPDATE diffs SET status = ?, severity = ?, note = ?, ignore_reason = ? WHERE id = ?",
+            (status, body.get("severity"), (body.get("note") or "").strip(),
+             body.get("ignore_reason"), diff_id))
+        # 同步问题清单：确认 -> 写入 issues；其他状态 -> 移除对应 issue
+        conn.execute("DELETE FROM issues WHERE diff_id = ?", (diff_id,))
+        if status == "confirmed":
+            pair = conn.execute("SELECT * FROM pairs WHERE id = ?", (diff["pair_id"],)).fetchone()
+            desc = (f"{DIFF_TYPE_CN.get(diff['type'], diff['type'])}差异："
+                    f"设计 {diff['expected']:g}{diff['unit']}，实测 {diff['measured']:g}{diff['unit']}")
+            conn.execute(
+                "INSERT INTO issues (id, task_id, pair_id, diff_id, page_label, description,"
+                " severity, note, source, created_at) VALUES (?,?,?,?,?,?,?,?,'machine',?)",
+                (f"i_{uuid.uuid4().hex[:8]}", diff["task_id"], diff["pair_id"], diff_id,
+                 pair["page_label"] if pair else "", desc, body["severity"],
+                 (body.get("note") or "").strip(), datetime.now().isoformat(timespec="seconds")))
+        updated = conn.execute("SELECT * FROM diffs WHERE id = ?", (diff_id,)).fetchone()
+    return diff_as_json(updated)
+
+
+@app.get("/api/tasks/{task_id}/issues")
+def list_issues(task_id: str):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM issues WHERE task_id = ? ORDER BY created_at", (task_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/tasks/{task_id}/issues")
+async def add_manual_issue(task_id: str, request: Request):
+    task_row(task_id)
+    try:
+        body = json.loads(await request.body())
+    except ValueError:
+        raise HTTPException(400, "invalid json")
+    description = (body.get("description") or "").strip()
+    if not description:
+        raise HTTPException(400, "问题描述不能为空")
+    if body.get("severity") not in ("P1", "P2"):
+        raise HTTPException(400, "严重等级必须是 P1/P2")
+    issue_id = f"i_{uuid.uuid4().hex[:8]}"
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO issues (id, task_id, page_label, description, severity, note,"
+            " source, created_at) VALUES (?,?,?,?,?,?,'manual',?)",
+            (issue_id, task_id, (body.get("page_label") or "").strip(), description,
+             body["severity"], (body.get("note") or "").strip(),
+             datetime.now().isoformat(timespec="seconds")))
+        row = conn.execute("SELECT * FROM issues WHERE id = ?", (issue_id,)).fetchone()
+    return dict(row)
+
+
+@app.delete("/api/issues/{issue_id}")
+def delete_issue(issue_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT diff_id FROM issues WHERE id = ?", (issue_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "问题不存在")
+        conn.execute("DELETE FROM issues WHERE id = ?", (issue_id,))
+        if row["diff_id"]:  # 机器差异回到待处理，可重新判断
+            conn.execute("UPDATE diffs SET status = 'pending', severity = NULL, note = NULL"
+                         " WHERE id = ?", (row["diff_id"],))
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{task_id}/report")
+def generate_report(task_id: str):
+    task = task_row(task_id)
+    if task["status"] not in ("reviewed", "report_generated"):
+        raise HTTPException(400, "复核完成后才能生成报告")
+    update_task(task_id, status="report_generated")
+    return task_row(task_id)
+
+
 # ---------- 复核界面（复用 review-ui 构建产物，按任务隔离数据） ----------
 
 def manifest_path_of(task_id):
     task_row(task_id)  # 不存在则 404
-    return os.path.join(DATA_DIR, task_id, "manifest.json")
+    return os.path.join(task_dir_of(task_id), "manifest.json")
 
 
 @app.get("/review/{task_id}/api/manifest")
@@ -222,7 +642,7 @@ async def put_manifest(task_id: str, request: Request):
 def get_keyframe(task_id: str, filename: str):
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(404)
-    path = os.path.join(DATA_DIR, task_id, "keyframes", filename)
+    path = os.path.join(task_dir_of(task_id), "keyframes", filename)
     if not os.path.isfile(path):
         raise HTTPException(404)
     return FileResponse(path)
@@ -263,4 +683,7 @@ app.mount("/data", StaticFiles(directory=DATA_DIR), name="data")
 if __name__ == "__main__":
     print("走查任务台：http://127.0.0.1:8000/")
     print(f"本地存储区：{DATA_DIR}")
-    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="warning")
+    print(f"默认导出区：{EXPORT_DIR}")
+    # reload=True：改动代码后自动重启，避免"进程还在跑旧代码"导致的诡异 500
+    uvicorn.run("app:app", host="127.0.0.1", port=8000, log_level="warning",
+                reload=True, reload_dirs=[BASE])

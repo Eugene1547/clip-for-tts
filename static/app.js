@@ -9,9 +9,22 @@ const modal = $('#uploadModal');
 const modalError = $('#modalError');
 const taskList = $('#taskList');
 const emptyState = $('#emptyState');
+const exportModal = $('#exportModal');
+const exportList = $('#exportList');
+const exportError = $('#exportError');
+const exportResult = $('#exportResult');
+const exportPath = $('#exportPath');
+const exportSelectAll = $('#exportSelectAll');
+const exportCount = $('#exportCount');
+const btnDoExport = $('#btnDoExport');
+const btnOpenExport = $('#btnOpenExport');
 
 let pendingFiles = [];    // 弹层中待上传的文件 [{file, name, edited}]
 let lastRendered = '';    // 上次渲染的数据签名，避免轮询时无谓重绘
+let currentTasks = [];
+let exportTask = null;
+let exportItems = [];
+let lastExportDir = '';
 
 const VIDEO_RE = /\.(mp4|mov)$/i;
 
@@ -19,6 +32,7 @@ const STATUS = {
   processing:     { label: '拆解中',   cls: 'processing' },
   pending_review: { label: '待复核',   cls: 'pending_review' },
   reviewed:       { label: '复核完成', cls: 'reviewed' },
+  report_generated: { label: '报告已生成', cls: 'report_generated' },
   failed:         { label: '失败',     cls: 'failed' },
 };
 const STEPS = ['拆解', '复核', '走查', '报告'];
@@ -27,6 +41,7 @@ const STEP_STATE = {
   processing:     { done: 0, current: 0 },
   pending_review: { done: 1, current: 1 },
   reviewed:       { done: 2, current: 2 },
+  report_generated: { done: 4, current: -1 },
   failed:         { done: 0, current: 0, failed: true },
 };
 
@@ -67,7 +82,7 @@ dropzone.addEventListener('drop', (e) => {
 /* ---------- 上传弹层 ---------- */
 
 function defaultName(file) {
-  const market = $('#fMarket').value || '市场';
+  const market = $('#fMarket').value || 'GLOBAL';
   const stem = file.name.replace(/\.[^.]+$/, '');
   const d = new Date();
   const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -121,11 +136,6 @@ $('#btnCancel').addEventListener('click', () => modal.close());
 $('#uploadForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!pendingFiles.length) return;
-  if (!$('#fMarket').value) {
-    modalError.textContent = '请选择目标市场';
-    modalError.hidden = false;
-    return;
-  }
   const btn = $('#btnSubmit');
   btn.disabled = true;
   modalError.hidden = true;
@@ -139,7 +149,7 @@ $('#uploadForm').addEventListener('submit', async (e) => {
     const fd = new FormData();
     fd.append('file', p.file);
     fd.append('name', p.name.trim());
-    fd.append('market', $('#fMarket').value);
+    fd.append('market', $('#fMarket').value || 'GLOBAL');
     fd.append('flow', $('#fFlow').value);
     fd.append('version', $('#fVersion').value.trim());
     fd.append('figma_url', $('#fFigma').value.trim());
@@ -210,13 +220,25 @@ function actionsHtml(t) {
     case 'pending_review':
       return `<a class="btn btn--primary" href="/review/${t.id}/">进入复核</a>`;
     case 'reviewed':
-      return `<button class="btn btn--primary" data-act="inspect">开始走查</button>
+      return `<a class="btn btn--primary" href="/inspect/${t.id}">开始走查</a>
+              <a class="btn btn--ghost" href="/review/${t.id}/">查看复核</a>`;
+    case 'report_generated':
+      return `<a class="btn" href="/inspect/${t.id}">查看走查</a>
               <a class="btn btn--ghost" href="/review/${t.id}/">查看复核</a>`;
     case 'failed':
       return `<button class="btn" data-act="retry" data-id="${t.id}">重试</button>`;
     default:
       return '';
   }
+}
+
+function menuHtml(t) {
+  return `
+    <button class="optionbtn" data-act="menu" aria-label="更多操作" aria-expanded="false">⋯</button>
+    <div class="taskmenu" hidden>
+      ${['reviewed', 'report_generated'].includes(t.status) ? '<button type="button" data-act="export">导出图片</button>' : ''}
+      <button type="button" data-act="delete" class="taskmenu__danger">删除任务</button>
+    </div>`;
 }
 
 function metaHtml(t) {
@@ -245,12 +267,17 @@ function render(tasks) {
   emptyState.hidden = tasks.length > 0;
   taskList.innerHTML = visible.map((t) => `
     <article class="task" data-id="${t.id}">
-      <h3 class="task__name">${esc(t.name)}</h3>
-      <div class="task__meta">${metaHtml(t)}</div>
-      ${stepsHtml(t.status)}
+      <div class="task__main">
+        <div class="task__top">
+          <h3 class="task__name">${esc(t.name)}</h3>
+          ${badgeHtml(t)}
+        </div>
+        <div class="task__meta">${metaHtml(t)}</div>
+        ${stepsHtml(t.status)}
+      </div>
       <div class="task__side">
-        ${badgeHtml(t)}
-        <div>${actionsHtml(t)}</div>
+        ${menuHtml(t)}
+        <div class="task__quick">${actionsHtml(t)}</div>
         ${t.status === 'failed' && t.error ? `<div class="task__error" title="${esc(t.error)}">${esc(t.error)}</div>` : ''}
       </div>
     </article>`).join('')
@@ -268,16 +295,176 @@ function render(tasks) {
   }
 }
 
+function closeTaskMenus(exceptMenu) {
+  taskList.querySelectorAll('.taskmenu').forEach((menu) => {
+    if (menu === exceptMenu) return;
+    menu.hidden = true;
+    menu.previousElementSibling?.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function taskById(taskId) {
+  return currentTasks.find((t) => t.id === taskId);
+}
+
 taskList.addEventListener('click', async (e) => {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
+  const card = btn.closest('.task');
+  const taskId = card?.dataset.id;
+
   if (btn.dataset.act === 'inspect') {
     showToast('走查能力建设中，敬请期待');
   } else if (btn.dataset.act === 'retry') {
     btn.disabled = true;
     await fetch(`/tasks/${btn.dataset.id}/retry`, { method: 'POST' }).catch(() => {});
     await refresh(true);
+  } else if (btn.dataset.act === 'menu') {
+    const menu = btn.nextElementSibling;
+    const willOpen = menu.hidden;
+    closeTaskMenus(menu);
+    menu.hidden = !willOpen;
+    btn.setAttribute('aria-expanded', String(willOpen));
+  } else if (btn.dataset.act === 'delete' && taskId) {
+    closeTaskMenus();
+    const task = taskById(taskId);
+    if (!confirm(`删除任务「${task?.name || taskId}」？\n\n将删除该任务的视频、截图、manifest 和任务记录。此操作不可撤销。`)) return;
+    btn.disabled = true;
+    const res = await fetch(`/tasks/${taskId}`, { method: 'DELETE' }).catch(() => null);
+    if (!res?.ok) {
+      const detail = await res?.json().catch(() => ({}));
+      const message = res?.status === 405
+        ? '删除失败：请重启 python3 app.py 后再试'
+        : `删除失败：${detail?.detail || `HTTP ${res?.status || '网络错误'}`}`;
+      showToast(message);
+      btn.disabled = false;
+      return;
+    }
+    showToast('任务已删除');
+    await refresh(true);
+  } else if (btn.dataset.act === 'export' && taskId) {
+    closeTaskMenus();
+    const task = taskById(taskId);
+    if (task) openExportModal(task);
   }
+});
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.task__side')) closeTaskMenus();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeTaskMenus();
+});
+
+/* ---------- 导出图片 ---------- */
+
+function renderExportList() {
+  const selected = exportItems.filter((item) => item.selected).length;
+  exportCount.textContent = `${selected} / ${exportItems.length} 张已选择`;
+  exportSelectAll.checked = exportItems.length > 0 && selected === exportItems.length;
+  exportSelectAll.indeterminate = selected > 0 && selected < exportItems.length;
+  btnDoExport.disabled = selected === 0;
+  exportList.innerHTML = exportItems.map((item, i) => `
+    <label class="exportitem">
+      <input type="checkbox" data-i="${i}" ${item.selected ? 'checked' : ''} />
+      <img src="/review/${exportTask.id}/keyframes/${encodeURIComponent(item.filename)}" alt="" loading="lazy" />
+      <span>
+        <strong>${String(i + 1).padStart(3, '0')}</strong>
+        <small>${esc(item.labels || '未打标签')}</small>
+      </span>
+    </label>`).join('');
+}
+
+async function openExportModal(task) {
+  exportTask = task;
+  exportItems = [];
+  lastExportDir = '';
+  exportError.hidden = true;
+  exportResult.hidden = true;
+  btnOpenExport.disabled = true;
+  btnDoExport.disabled = true;
+  btnDoExport.textContent = '加载中…';
+  exportList.innerHTML = '<div class="exportlist__empty">正在读取复核结果…</div>';
+  $('#exportIntro').textContent = `将导出「${task.name}」中复核保留的图片，并按当前顺序命名。`;
+  exportModal.showModal();
+
+  try {
+    const manifest = await (await fetch(`/review/${task.id}/api/manifest`)).json();
+    exportItems = (manifest.keyframes || [])
+      .filter((k) => k.review?.status === 'kept')
+      .map((k) => ({
+        filename: k.filename,
+        labels: (k.review?.labels || []).join('、'),
+        selected: true,
+      }));
+    if (!exportItems.length) {
+      exportList.innerHTML = '<div class="exportlist__empty">没有复核保留的图片可导出。</div>';
+    } else {
+      renderExportList();
+    }
+  } catch {
+    exportError.textContent = '读取复核结果失败，请稍后重试。';
+    exportError.hidden = false;
+  } finally {
+    btnDoExport.textContent = '导出';
+    btnDoExport.disabled = !exportItems.length;
+  }
+}
+
+exportList.addEventListener('change', (e) => {
+  const input = e.target.closest('input[type="checkbox"]');
+  if (!input) return;
+  const i = Number(input.dataset.i);
+  if (exportItems[i]) exportItems[i].selected = input.checked;
+  renderExportList();
+});
+
+exportSelectAll.addEventListener('change', () => {
+  exportItems.forEach((item) => { item.selected = exportSelectAll.checked; });
+  renderExportList();
+});
+
+$('#btnCancelExport').addEventListener('click', () => exportModal.close());
+
+$('#exportForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!exportTask) return;
+  const filenames = exportItems.filter((item) => item.selected).map((item) => item.filename);
+  if (!filenames.length) return;
+
+  exportError.hidden = true;
+  exportResult.hidden = true;
+  btnDoExport.disabled = true;
+  btnDoExport.textContent = '导出中…';
+  try {
+    const res = await fetch(`/tasks/${exportTask.id}/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filenames }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || '导出失败');
+    lastExportDir = data.export_dir;
+    exportPath.textContent = data.export_dir;
+    exportResult.hidden = false;
+    btnOpenExport.disabled = false;
+    showToast(`已导出 ${data.count} 张图片`);
+  } catch (err) {
+    exportError.textContent = String(err.message || err);
+    exportError.hidden = false;
+  } finally {
+    btnDoExport.textContent = '导出';
+    btnDoExport.disabled = !exportItems.some((item) => item.selected);
+  }
+});
+
+btnOpenExport.addEventListener('click', async () => {
+  if (!lastExportDir) return;
+  await fetch('/exports/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: lastExportDir }),
+  }).catch(() => showToast('打开文件夹失败'));
 });
 
 /* ---------- 轮询 ---------- */
@@ -289,6 +476,7 @@ async function refresh(force = false) {
   } catch {
     return; // 服务暂不可达时跳过本次，下个周期再试
   }
+  currentTasks = tasks;
   const sig = JSON.stringify(tasks)
     + $('#filterMarket').value + $('#filterStage').value + $('#filterName').value;
   if (!force && sig === lastRendered) return;
