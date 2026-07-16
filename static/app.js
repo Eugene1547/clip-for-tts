@@ -313,9 +313,7 @@ taskList.addEventListener('click', async (e) => {
   const card = btn.closest('.task');
   const taskId = card?.dataset.id;
 
-  if (btn.dataset.act === 'inspect') {
-    showToast('走查能力建设中，敬请期待');
-  } else if (btn.dataset.act === 'retry') {
+  if (btn.dataset.act === 'retry') {
     btn.disabled = true;
     await fetch(`/tasks/${btn.dataset.id}/retry`, { method: 'POST' }).catch(() => {});
     await refresh(true);

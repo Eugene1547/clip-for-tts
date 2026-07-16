@@ -1,0 +1,48 @@
+# 走查对比引擎配置：全部阈值集中在这里，代码里不出现魔法数字。
+# 单位约定：*_pt 是 375pt 基准坐标系下的值；*_px 是像素；比例值无单位。
+
+base_width_pt: 375        # 统一坐标系基准宽度，scale = 图片宽度px / 375
+status_bar_pt: 44         # 截图顶部裁掉的系统状态栏高度（只影响检测，输出坐标映射回原图）
+long_page_ratio: 2.5      # 高宽比超过该值 → unsupported（与前端"仅支持人工对比"一致）
+layout_direction: ltr     # 本期固定 ltr，rtl 后续版本考虑
+
+ocr:
+  backend: rapid          # rapid | paddle。rapid 自带中英模型、离线零下载；
+                          # 阿语文本会漏检，需要阿语时切 paddle（langs 加 arabic）
+  langs: [ch, arabic]     # 仅 paddle 后端生效：每种语言各跑一遍后按 IoU 合并
+  min_confidence: 0.5     # 低于该置信度的文本框丢弃
+  merge_iou: 0.5          # 多语言结果合并时，IoU 高于该值视为同一文本框（取置信度高者）
+  model_dir: null         # 仅 paddle 后端生效：离线模型根目录（见 README「离线模型」）
+
+detect:
+  canny_low: 50           # Canny 边缘检测双阈值
+  canny_high: 150
+  morph_kernel_px: 3      # 边缘闭运算核尺寸，连接断裂轮廓
+  min_area_pt2: 200       # 容器最小面积（pt²），过滤噪点小框
+  max_area_ratio: 0.9     # 容器面积占全图比例上限，过滤整页外框
+  rectangularity: 0.85    # 轮廓面积 / 外接矩形面积下限（矩形度）
+  dedup_iou: 0.8          # IoU 高于该值的近重复嵌套框只留外层（真实父子容器 IoU 低，两层都留）
+  button_max_area_pt2: 4000   # 面积不超过该值且内部含文本的容器归类为 button
+  image_min_color_std: 28     # 容器内部色彩标准差高于该值且几乎无文本 → image（内部 mask）
+  image_max_text_cover: 0.15  # image 判定的内部文本覆盖率上限
+
+match:
+  max_center_dist_pt: 80  # 归一化坐标下中心距超过该值的元素对不考虑配对
+  w_dist: 0.35            # 加权配对分：中心距离
+  w_size: 0.2             #             尺寸相近度
+  w_text: 0.45            #             OCR 文字相似度（非文本元素该权重并入前两项）
+                          # 文字权重要压过距离：行间距移位时靠文字锚点防止跨行错配
+  cross_type_penalty: 0.8 # image/button/card 之间跨类型配对的得分惩罚（text 只与 text 配）
+  min_confidence: 0.6     # 低于该值的配对产出的差异标记 low_confidence
+
+measure:
+  margin_tolerance_pt: 3      # 左右边距容差
+  spacing_tolerance_pt: 3     # 垂直间距容差
+  alignment_tolerance_pt: 2   # 对齐偏差容差
+  align_group_eps_pt: 2       # 设计稿侧左缘聚类为对齐组的邻近阈值
+  max_spacing_pt: 120         # 垂直间距超过该值视为跨区块，不测
+  min_overlap_ratio: 0.3      # 相邻判定要求的水平投影重叠比例（避免并排两列误判上下相邻）
+
+engine:
+  version: cv-2a.0
+  debug: true             # 每个配对输出 debug 可视化图到任务目录 debug/

@@ -31,7 +31,9 @@ python3 app.py        # http://127.0.0.1:8000/
 2. **对比走查**：并排（滚轮缩放 + 拖拽平移，两侧联动）/ 叠加（透明度滑杆）/ 差异标注（机器标记点，本期为 mock 数据）三种视图。点标记点 → 详情卡（类型/设计值/实测值）→ 确认为问题（P1/P2 + 备注，标记变红）或忽略（选原因，变灰）。右侧问题清单抽屉支持手动添加问题、删除、P1/P2 统计，底部"生成走查报告"把任务状态置为"报告已生成"（报告页下期做）。
 3. 长页面截图（高宽比 > 2.5）在差异标注模式下提示"仅支持人工对比"，并排/叠加不受限。
 
-**对比引擎接口契约**（本期 mock，契约即正式版）：`GET /api/pairs/{pair_id}/diffs` 返回 `engine_version` 和 `diffs[]`（type/bbox 归一化坐标/expected/measured/confidence/status），确认/忽略走 `PATCH /api/diffs/{id}`。换真实引擎只需替换 `app.py` 里的 `ensure_mock_diffs()`。
+**对比引擎**（`diff_engine/`，纯 CV + OCR，无 LLM）：`GET /api/pairs/{pair_id}/diffs` 返回 `engine_version`（当前 `cv-2a.0`）和 `diffs[]`（type/bbox 归一化坐标/expected/measured/confidence/low_confidence/status），确认/忽略走 `PATCH /api/diffs/{id}`。管线：预处理（375pt 基准坐标系）→ 元素检测（OpenCV 容器框 + PaddleOCR 文本框，骨架 JSON 落盘）→ 元素配对（加权匹配）→ 三类几何测量（边距/间距/对齐，容差见 `diff_engine/config.yaml`）。保存配对时后台预计算，首次请求若没算完则同步兜底。调试：`config.yaml` 里 `engine.debug: true` 时每个配对输出三张可视化图到任务目录 `debug/`；批量评测 `python -m diff_engine.evaluate --task <task_id>` 出全部测量记录 CSV。
+
+**OCR 与离线模型**：默认后端 RapidOCR（`rapidocr-onnxruntime`），中英模型打包在依赖里，**离线零下载**，内网环境开箱即用；局限是阿语文本会漏检（阿语元素只能靠容器框检测参与比较）。需要阿语 OCR 时切 PaddleOCR：`diff_engine/config.yaml` 里 `ocr.backend: paddle`、`langs: [ch, arabic]`，并 `pip install paddlepaddle paddleocr`（注意 paddlepaddle 最高支持 Python 3.13）。PaddleOCR 首次运行自动下载模型到 `~/.paddlex/official_models/`，内网机器从有网机器拷贝该目录，或把模型放到 `{model_dir}/{lang}/det`、`{model_dir}/{lang}/rec` 并在 `ocr.model_dir` 指定。
 
 **数据表迁移**：新增 `designs`（设计稿标签）、`pairs`（配对）、`diffs`（机器差异及处理状态）、`issues`（问题清单）四张表，均为 `CREATE TABLE IF NOT EXISTS`，**重启 `python3 app.py` 自动建表**，无需手动迁移。任务状态枚举新增 `report_generated`。设计稿文件存 `{task_id}/designs/`。
 
@@ -39,11 +41,14 @@ python3 app.py        # http://127.0.0.1:8000/
 
 走查任务台会把上传视频、抽帧图片、manifest 和任务数据库放在项目目录外，代码仓库只保留源码。
 
-默认位置：
+默认按以下优先级选第一个**可写**的目录（部分 IDE 的沙箱会拒绝写系统目录，所以首选项目旁边的同级目录）：
 
-- macOS：`~/Library/Application Support/TTS New Market Tool/`
-- Windows：`%LOCALAPPDATA%/TTS New Market Tool/`
-- Linux：`~/.local/share/TTS New Market Tool/`
+1. 项目同级目录：`<项目所在目录>/TTS New Market Tool Data/`（通常命中这个）
+2. 系统数据目录：
+   - macOS：`~/Library/Application Support/TTS New Market Tool/`
+   - Windows：`%LOCALAPPDATA%/TTS New Market Tool/`
+   - Linux：`~/.local/share/TTS New Market Tool/`
+3. 兜底：项目内 `data/`（已 gitignore）
 
 启动时终端会打印当前存储区：
 
@@ -75,7 +80,7 @@ python3 migrate_storage.py
 
 ## 安装
 
-需要 Python 3.9+ 和 ffmpeg。
+需要 Python 3.10–3.13 和 ffmpeg（对比引擎的 onnxruntime、可选的 paddlepaddle 对 Python 3.14 支持滞后，建议 3.13）。
 
 ```bash
 pip install -r requirements.txt

@@ -8,3 +8,10 @@ imageio-ffmpeg>=0.5
 fastapi>=0.110
 uvicorn>=0.29
 python-multipart>=0.0.9
+
+# 走查对比引擎（diff_engine/）
+# 统一用 opencv-python（rapidocr 的声明依赖）；不要再装 opencv-python-headless，
+# 两者写同一个 cv2 目录会互踩导致段错误。5.0 在特定尺寸 resize 时段错误，锁 4.x。
+opencv-python>=4.10,<5
+rapidocr-onnxruntime>=1.2   # 自带中英 OCR 模型（离线零下载）；阿语需切 PaddleOCR，见 README
+pyyaml>=6.0

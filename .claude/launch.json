@@ -2,16 +2,15 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "app",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["app.py"],
+      "port": 8000
+    },
+    {
       "name": "review",
-      "runtimeExecutable": "python3",
-      "runtimeArgs": [
-        "/Users/bytedance/Documents/TTS New Market Tool/review.py",
-        "--dir",
-        ".",
-        "--port",
-        "8765",
-        "--no-browser"
-      ],
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["review.py", "--dir", ".", "--port", "8765", "--no-browser"],
       "port": 8765
     }
   ]

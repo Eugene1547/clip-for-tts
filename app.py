@@ -6,7 +6,6 @@
 
 import json
 import os
-import random
 import re
 import shutil
 import sqlite3
@@ -98,7 +97,9 @@ def init_db():
             CREATE TABLE IF NOT EXISTS pairs (
                 id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
                 screenshot_file TEXT NOT NULL, design_file TEXT,
-                page_label TEXT, status TEXT NOT NULL DEFAULT 'paired'
+                page_label TEXT, status TEXT NOT NULL DEFAULT 'paired',
+                engine_status TEXT NOT NULL DEFAULT 'pending'
+                -- engine_status: pending / done / failed / unsupported
             )
         """)
         conn.execute("""
@@ -107,9 +108,18 @@ def init_db():
                 type TEXT, bbox_screenshot TEXT, bbox_design TEXT,
                 expected REAL, measured REAL, unit TEXT DEFAULT 'pt', confidence REAL,
                 status TEXT NOT NULL DEFAULT 'pending',
-                severity TEXT, note TEXT, ignore_reason TEXT
+                severity TEXT, note TEXT, ignore_reason TEXT,
+                low_confidence INTEGER NOT NULL DEFAULT 0
             )
         """)
+        # 旧库补列（CREATE TABLE IF NOT EXISTS 不会给已有表加列）
+        for table, column, decl in (
+            ("pairs", "engine_status", "TEXT NOT NULL DEFAULT 'pending'"),
+            ("diffs", "low_confidence", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS issues (
                 id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
@@ -120,6 +130,18 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+
+
+def recover_orphan_tasks():
+    """启动时把上次进程中断遗留的"拆解中"任务标为失败，让前端出现重试按钮。
+
+    后台拆解随进程一起消失（BackgroundTasks 不持久化），此刻数据库里
+    任何 processing 行都不可能再有活着的管线。
+    """
+    with db() as conn:
+        conn.execute(
+            "UPDATE tasks SET status = 'failed', error = '服务重启导致拆解中断，请点击重试'"
+            " WHERE status = 'processing'")
 
 
 def task_row(task_id):
@@ -334,7 +356,6 @@ async def open_export_dir(request: Request):
 # ---------- 走查工作台 ----------
 
 ALLOWED_IMG_EXT = {".png", ".jpg", ".jpeg"}
-DIFF_TYPES = ["spacing", "margin", "alignment"]
 DIFF_TYPE_CN = {"spacing": "间距", "margin": "边距", "alignment": "对齐"}
 DIFF_STATUSES = {"pending", "confirmed", "ignored"}
 
@@ -347,36 +368,58 @@ def pair_row(pair_id):
     return dict(row)
 
 
-def ensure_mock_diffs(pair):
-    """mock 对比引擎：每个配对首次请求时生成 3-5 条确定性的假差异并落库。
+ENGINE_VERSION = "cv-2a.0"
+# 引擎串行锁：CPU 密集且 OCR 模型全局单例，同时也避免预计算和 GET 兜底重复算同一配对
+engine_lock = threading.Lock()
 
-    契约即正式版；换真实引擎时只需替换本函数的数据来源。
+
+def compute_pair_diffs(pair_id):
+    """跑真实对比引擎（diff_engine）并把候选差异落库。
+
+    保存配对时用 BackgroundTasks 预计算，GET /diffs 时同步兜底，共用本函数；
+    已算过（done / unsupported）直接返回，重入安全。
     """
-    with db() as conn:
-        n = conn.execute("SELECT COUNT(*) FROM diffs WHERE pair_id = ?", (pair["id"],)).fetchone()[0]
-        if n:
+    with engine_lock:
+        with db() as conn:
+            row = conn.execute("SELECT * FROM pairs WHERE id = ?", (pair_id,)).fetchone()
+        if not row:
+            return  # 等锁期间配对被解除
+        pair = dict(row)
+        if pair["engine_status"] in ("done", "unsupported"):
             return
-        rng = random.Random(pair["id"])  # 同一配对每次生成相同差异
-        rows = []
-        for _ in range(rng.randint(3, 5)):
-            x, y = rng.uniform(0.06, 0.68), rng.uniform(0.06, 0.76)
-            w, h = rng.uniform(0.10, 0.24), rng.uniform(0.04, 0.10)
-            dx, dy = rng.uniform(-0.03, 0.03), rng.uniform(-0.03, 0.03)
-            expected = rng.choice([8, 12, 16, 20, 24, 32])
-            rows.append((
-                f"d_{uuid.uuid4().hex[:8]}", pair["id"], pair["task_id"],
-                rng.choice(DIFF_TYPES),
-                json.dumps([round(x, 3), round(y, 3), round(w, 3), round(h, 3)]),
-                json.dumps([round(min(max(x + dx, 0.02), 0.74), 3),
-                            round(min(max(y + dy, 0.02), 0.82), 3),
-                            round(w, 3), round(h, 3)]),
-                expected, expected + rng.choice([-8, -6, -4, 4, 6, 8, 10]),
-                "pt", round(rng.uniform(0.7, 0.97), 2), "pending",
-            ))
-        conn.executemany(
-            "INSERT INTO diffs (id, pair_id, task_id, type, bbox_screenshot, bbox_design,"
-            " expected, measured, unit, confidence, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            rows)
+
+        task_dir = task_dir_of(pair["task_id"])
+        try:
+            from diff_engine import run_pair  # 延迟导入：引擎依赖缺失不影响任务台其他功能
+            result = run_pair(
+                os.path.join(task_dir, "keyframes", pair["screenshot_file"]),
+                os.path.join(task_dir, "designs", pair["design_file"]),
+                task_dir,
+            )
+        except Exception as e:
+            traceback.print_exc()
+            with db() as conn:
+                conn.execute("UPDATE pairs SET engine_status = 'failed' WHERE id = ?",
+                             (pair_id,))
+            print(f"[engine] 配对 {pair_id} 计算失败：{e}")
+            return
+
+        with db() as conn:
+            if result["status"] == "unsupported":
+                conn.execute("UPDATE pairs SET engine_status = 'unsupported' WHERE id = ?",
+                             (pair_id,))
+                print(f"[engine] 配对 {pair_id} 不支持：{result['reason']}")
+                return
+            conn.execute("DELETE FROM diffs WHERE pair_id = ?", (pair_id,))
+            conn.executemany(
+                "INSERT INTO diffs (id, pair_id, task_id, type, bbox_screenshot,"
+                " bbox_design, expected, measured, unit, confidence, status, low_confidence)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,'pending',?)",
+                [(f"d_{uuid.uuid4().hex[:8]}", pair_id, pair["task_id"], d["type"],
+                  json.dumps(d["bbox_screenshot"]), json.dumps(d["bbox_design"]),
+                  d["expected"], d["measured"], d["unit"], d["confidence"],
+                  int(d["low_confidence"])) for d in result["diffs"]])
+            conn.execute("UPDATE pairs SET engine_status = 'done' WHERE id = ?", (pair_id,))
 
 
 def diff_as_json(row):
@@ -387,6 +430,7 @@ def diff_as_json(row):
         "bbox_design": json.loads(row["bbox_design"]),
         "expected": row["expected"], "measured": row["measured"], "unit": row["unit"],
         "confidence": row["confidence"],
+        "low_confidence": bool(row["low_confidence"]),
         "status": row["status"],
         "severity": row["severity"], "note": row["note"], "ignore_reason": row["ignore_reason"],
     }
@@ -449,10 +493,11 @@ async def upload_designs(task_id: str, files: List[UploadFile] = File(...)):
 
 
 @app.put("/api/tasks/{task_id}/pairs")
-async def save_pairs(task_id: str, request: Request):
+async def save_pairs(task_id: str, request: Request, background: BackgroundTasks):
     """整体保存配对设置：设计稿标签、figma 链接、配对关系。
 
     已存在且截图/设计稿都没变的配对保留原 id（其差异记录不丢）；其余重建。
+    新建配对立即后台预计算差异，用户切到差异标注视图时大概率已算完。
     """
     task_row(task_id)
     try:
@@ -490,7 +535,8 @@ async def save_pairs(task_id: str, request: Request):
                     (pid, task_id, key[0], key[1], p.get("page_label", "")))
                 result.append({"id": pid, "task_id": task_id, "screenshot_file": key[0],
                                "design_file": key[1], "page_label": p.get("page_label", ""),
-                               "status": "paired"})
+                               "status": "paired", "engine_status": "pending"})
+                background.add_task(compute_pair_diffs, pid)
         # 被解除的配对连同其机器差异一起删除（已确认的问题保留在 issues 表）
         for key, row in old.items():
             if key not in new_keys:
@@ -502,10 +548,13 @@ async def save_pairs(task_id: str, request: Request):
 @app.get("/api/pairs/{pair_id}/diffs")
 def get_pair_diffs(pair_id: str):
     pair = pair_row(pair_id)
-    ensure_mock_diffs(pair)
+    if pair["engine_status"] == "pending":
+        compute_pair_diffs(pair_id)  # 预计算没赶上就同步算完再返回，前端无感知
+        pair = pair_row(pair_id)
     with db() as conn:
         rows = conn.execute("SELECT * FROM diffs WHERE pair_id = ?", (pair_id,)).fetchall()
-    return {"engine_version": "mock-0.1", "diffs": [diff_as_json(r) for r in rows]}
+    return {"engine_version": ENGINE_VERSION, "engine_status": pair["engine_status"],
+            "diffs": [diff_as_json(r) for r in rows]}
 
 
 @app.patch("/api/diffs/{diff_id}")
@@ -677,6 +726,7 @@ def index():
 
 
 init_db()
+recover_orphan_tasks()
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/data", StaticFiles(directory=DATA_DIR), name="data")
 
