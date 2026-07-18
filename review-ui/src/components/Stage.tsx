@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Keyframe } from '../types'
 import { CheckIcon, XIcon, ImageOffIcon } from '../icons'
+import { t } from '../i18n'
 
 export default function Stage({ keyframe }: { keyframe: Keyframe }) {
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
@@ -11,15 +12,15 @@ export default function Stage({ keyframe }: { keyframe: Keyframe }) {
   return (
     <main className={`stage${status === 'rejected' ? ' stage--rejected' : ''}`}>
       {status === 'kept' && (
-        <span className="stage__status stage__status--kept"><CheckIcon /> 保留</span>
+        <span className="stage__status stage__status--kept"><CheckIcon /> {t('保留', 'Kept')}</span>
       )}
       {status === 'rejected' && (
-        <span className="stage__status stage__status--rejected"><XIcon /> 已剔除</span>
+        <span className="stage__status stage__status--rejected"><XIcon /> {t('已剔除', 'Rejected')}</span>
       )}
       {state === 'error' ? (
         <div className="stage__broken">
           <ImageOffIcon />
-          <span>图片加载失败：{keyframe.filename}</span>
+          <span>{t('图片加载失败：', 'Failed to load image: ')}{keyframe.filename}</span>
         </div>
       ) : (
         <>
@@ -28,7 +29,8 @@ export default function Stage({ keyframe }: { keyframe: Keyframe }) {
             className="stage__img"
             style={state === 'loading' ? { display: 'none' } : undefined}
             src={`keyframes/${encodeURIComponent(keyframe.filename)}`}
-            alt={`视频 ${keyframe.timestamp.toFixed(2)} 秒处的页面截图`}
+            alt={t(`视频 ${keyframe.timestamp.toFixed(2)} 秒处的页面截图`,
+              `Page screenshot at ${keyframe.timestamp.toFixed(2)}s`)}
             onLoad={() => setState('ok')}
             onError={() => setState('error')}
           />

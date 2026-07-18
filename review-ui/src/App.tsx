@@ -8,6 +8,7 @@ import Filmstrip from './components/Filmstrip'
 import Panel from './components/Panel'
 import ShortcutHelp from './components/ShortcutHelp'
 import { FullState } from './components/FullState'
+import { t } from './i18n'
 
 export type SaveState = 'saved' | 'saving' | 'error'
 type LoadState =
@@ -28,6 +29,7 @@ export default function App() {
   const [idx, setIdx] = useState(0)
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [helpOpen, setHelpOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   // 键盘事件可能在 React 重新渲染前连续到达，闭包状态会过期；
   // 当前索引与 manifest 以 ref 为权威值同步读写，state 只负责驱动渲染。
@@ -74,6 +76,20 @@ export default function App() {
     window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(doSave, 600)
   }, [doSave])
+
+  // 导出当前已保留的截图（任务台模式下由宿主提供 api/export，成功后宿主自动打开导出目录）
+  const doExport = useCallback(() => {
+    setExporting(true)
+    fetch('api/export', { method: 'POST' })
+      .then(async (r) => {
+        if (!r.ok) {
+          const detail = (await r.json().catch(() => ({} as { detail?: string }))).detail
+          throw new Error(detail || t(`导出失败（HTTP ${r.status}）`, `Export failed (HTTP ${r.status})`))
+        }
+      })
+      .catch((e) => window.alert(String(e.message ?? e)))
+      .finally(() => setExporting(false))
+  }, [])
 
   const goto = useCallback((i: number) => {
     const total = manifestRef.current?.keyframes.length ?? 0
@@ -150,23 +166,25 @@ export default function App() {
   )
 
   if (load.phase === 'loading') {
-    return <FullState icon="⏳" title="正在加载 manifest…" />
+    return <FullState icon="⏳" title={t('正在加载 manifest…', 'Loading manifest…')} />
   }
   if (load.phase === 'missing') {
     return (
-      <FullState icon="🎬" title="还没有可复核的数据">
-        <p>当前目录下没有找到 manifest.json。先运行拆解管线，再回来复核：</p>
-        <code>python extract.py 你的录屏.mp4{'\n'}python review.py</code>
+      <FullState icon="🎬" title={t('还没有可复核的数据', 'Nothing to review yet')}>
+        <p>{t('当前目录下没有找到 manifest.json。先运行拆解管线，再回来复核：',
+          'No manifest.json found here. Run the extraction pipeline first, then come back:')}</p>
+        <code>python extract.py {t('你的录屏', 'your-recording')}.mp4{'\n'}python review.py</code>
       </FullState>
     )
   }
   if (load.phase === 'error') {
-    return <FullState icon="⚠️" title="加载失败"><p>{load.message}</p></FullState>
+    return <FullState icon="⚠️" title={t('加载失败', 'Failed to load')}><p>{load.message}</p></FullState>
   }
   if (!manifest || total === 0) {
     return (
-      <FullState icon="🗂" title="manifest 里没有截图">
-        <p>keyframes 为空。检查录屏内容，或调小 --scene-threshold 后重跑 extract.py。</p>
+      <FullState icon="🗂" title={t('manifest 里没有截图', 'No screenshots in manifest')}>
+        <p>{t('keyframes 为空。检查录屏内容，或调小 --scene-threshold 后重跑 extract.py。',
+          'keyframes is empty. Check the recording, or lower --scene-threshold and re-run extract.py.')}</p>
       </FullState>
     )
   }
@@ -180,6 +198,9 @@ export default function App() {
         saveState={saveState}
         consoleUrl={CONSOLE_URL}
         allDone={processed === total}
+        keptCount={keptCount}
+        exporting={exporting}
+        onExport={doExport}
         onRetry={doSave}
         onHelp={() => setHelpOpen(true)}
       />

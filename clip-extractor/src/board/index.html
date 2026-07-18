@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CLIP FOR TTS</title>
+  <script>
+    // 首帧前解析主题，避免暗色模式下白屏闪烁
+    (function () {
+      var s = localStorage.getItem('clip.theme');
+      var dark = s === 'dark' || (s !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="pagehead">
+      <div>
+        <h1><span class="brand-c">C</span>L<span class="brand-i">I</span>P FOR TTS</h1>
+        <p class="pagehead__sub" id="subTitle">上传 App 操作录屏，自动拆解页面截图，人工复核打标</p>
+      </div>
+      <div class="pagehead__controls">
+        <button class="ctrlbtn" id="btnTheme" aria-label="切换深浅色模式"></button>
+        <button class="ctrlbtn" id="btnLang" aria-label="切换语言 / Switch language"></button>
+      </div>
+    </header>
+
+    <!-- 上传区 -->
+    <section class="dropzone" id="dropzone" tabindex="0" role="button"
+             aria-label="上传录屏：拖拽或点击选择 mp4 / mov 文件">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5" />
+        <path d="M3 15v3a3 3 0 003 3h12a3 3 0 003-3v-3" />
+      </svg>
+      <p id="dzMain"><strong>拖拽录屏到这里</strong>，或点击选择文件</p>
+      <p class="dropzone__hint" id="dzHint">支持 mp4 / mov</p>
+      <input type="file" id="fileInput" accept=".mp4,.mov,video/mp4,video/quicktime" multiple hidden />
+    </section>
+
+    <!-- 筛选行 -->
+    <section class="filters">
+      <select id="filterStage" aria-label="按阶段筛选">
+        <option value="">全部阶段</option>
+        <option value="processing">拆解中</option>
+        <option value="pending_review">待复核</option>
+        <option value="reviewed">复核完成</option>
+        <option value="failed">失败</option>
+      </select>
+      <input type="search" id="filterName" placeholder="搜索项目名…" aria-label="按项目名搜索" />
+    </section>
+
+    <!-- 任务列表 -->
+    <section id="taskList" class="tasklist" aria-live="polite"></section>
+    <div id="emptyState" class="empty" hidden>
+      <p id="emptyText">还没有任务。把一段录屏拖进上面的虚线框，开始第一次拆解。</p>
+    </div>
+  </div>
+
+  <!-- 上传弹层 -->
+  <dialog id="uploadModal" class="modal">
+    <form id="uploadForm" method="dialog">
+      <h2 id="modalTitle">新建拆解任务</h2>
+      <p class="modal__file" id="modalFile"></p>
+
+      <!-- 每个文件一行项目名，由 app.js 渲染 -->
+      <div id="nameList"></div>
+
+      <p class="modal__error" id="modalError" role="alert" hidden></p>
+      <footer class="modal__foot">
+        <button type="button" class="btn" id="btnCancel">取消</button>
+        <button type="submit" class="btn btn--primary" id="btnSubmit">开始拆解</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 导出图片弹层 -->
+  <dialog id="exportModal" class="modal modal--export">
+    <form id="exportForm" method="dialog">
+      <h2 id="exportTitle">导出图片</h2>
+      <p class="modal__file" id="exportIntro"></p>
+      <div class="exportbar">
+        <label class="checkline">
+          <input type="checkbox" id="exportSelectAll" checked />
+          <span id="exportSelectAllText">全选</span>
+        </label>
+        <span id="exportCount"></span>
+      </div>
+      <div id="exportList" class="exportlist"></div>
+      <p class="modal__error" id="exportError" role="alert" hidden></p>
+      <div class="exportResult" id="exportResult" hidden>
+        <strong id="exportDoneText">导出完成</strong>
+        <p id="exportPath"></p>
+        <button type="button" class="btn" id="btnOpenExport">在 Finder 中打开</button>
+      </div>
+      <footer class="modal__foot">
+        <button type="button" class="btn" id="btnCancelExport">取消</button>
+        <button type="submit" class="btn btn--primary" id="btnDoExport">导出</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

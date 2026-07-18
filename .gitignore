@@ -24,6 +24,8 @@ manifest.json
 *.jpeg
 *.png
 *.webp
+# App icon is a tracked asset, not extracted output
+!clip-extractor/build/icon.png
 
 # System / editor files
 .DS_Store

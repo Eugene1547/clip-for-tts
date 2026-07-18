@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Keyframe } from '../types'
 import { formatTime } from '../api'
+import { t } from '../i18n'
 
 interface Props {
   keyframes: Keyframe[]
@@ -18,7 +19,7 @@ export default function Filmstrip({ keyframes, currentIdx, onSelect }: Props) {
   }, [currentIdx])
 
   return (
-    <nav className="strip" ref={ref} aria-label="全部截图">
+    <nav className="strip" ref={ref} aria-label={t('全部截图', 'All screenshots')}>
       {keyframes.map((k, i) => {
         const status = k.review?.status
         const cls = [
@@ -32,9 +33,11 @@ export default function Filmstrip({ keyframes, currentIdx, onSelect }: Props) {
             className={cls}
             data-idx={i}
             onClick={() => onSelect(i)}
-            aria-label={`第 ${i + 1} 张，${formatTime(k.timestamp)}${
-              status === 'kept' ? '，已保留' : status === 'rejected' ? '，已剔除' : '，未处理'
-            }`}
+            aria-label={t(
+              `第 ${i + 1} 张，${formatTime(k.timestamp)}${
+                status === 'kept' ? '，已保留' : status === 'rejected' ? '，已剔除' : '，未处理'}`,
+              `#${i + 1}, ${formatTime(k.timestamp)}${
+                status === 'kept' ? ', kept' : status === 'rejected' ? ', rejected' : ', unprocessed'}`)}
             aria-current={i === currentIdx || undefined}
             tabIndex={-1}
           >

@@ -1,0 +1,21 @@
+appId: com.tts.clip-for-tts
+productName: CLIP FOR TTS
+directories:
+  output: release
+files:
+  - out/**
+  - "!node_modules/**/{*.md,*.map,LICENSE*,test,tests,docs}"
+extraResources:
+  - from: src/board
+    to: board
+  - from: ../review-ui/dist
+    to: review-ui
+asarUnpack:
+  - node_modules/ffmpeg-static/**
+  - node_modules/sharp/**
+  - node_modules/@img/**
+mac:
+  target:
+    - dmg
+  category: public.app-category.developer-tools
+  identity: null

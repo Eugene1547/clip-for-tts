@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>录屏复核</title>
+    <script>
+      // 首帧前解析主题与语言（与任务台共享 localStorage 约定），避免暗色下白屏闪烁
+      (function () {
+        var s = localStorage.getItem('clip.theme');
+        var dark = s === 'dark' || (s !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (localStorage.getItem('clip.lang') === 'en') document.documentElement.lang = 'en';
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
