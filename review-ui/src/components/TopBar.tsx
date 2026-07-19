@@ -1,3 +1,4 @@
+import { Button } from '@astryxdesign/core/Button'
 import type { SaveState } from '../App'
 import { t } from '../i18n'
 
@@ -7,15 +8,14 @@ interface Props {
   total: number
   saveState: SaveState
   consoleUrl: string | null
-  allDone: boolean
   keptCount: number
-  exporting: boolean
+  allDone: boolean
   onExport: () => void
   onRetry: () => void
   onHelp: () => void
 }
 
-export default function TopBar({ video, processed, total, saveState, consoleUrl, allDone, keptCount, exporting, onExport, onRetry, onHelp }: Props) {
+export default function TopBar({ video, processed, total, saveState, consoleUrl, keptCount, allDone, onExport, onRetry, onHelp }: Props) {
   return (
     <header className="topbar">
       {consoleUrl && <a className="topbar__back" href={consoleUrl}>{t('← 任务台', '← Board')}</a>}
@@ -37,14 +37,14 @@ export default function TopBar({ video, processed, total, saveState, consoleUrl,
         </span>
       )}
       {consoleUrl && total > 0 && (
-        // 三态：没保留一张置灰；保留至少一张描边；全部处理完实色
-        <button
-          className={`topbar__export${allDone && keptCount > 0 ? ' topbar__export--solid' : ''}`}
-          disabled={keptCount === 0 || exporting}
+        // 点击打开导出弹层；复核未完成时用浅色 secondary，全部复核完用深色 primary；没保留则禁用
+        <Button
+          label={t('导出已选', 'Export selected')}
+          variant={allDone && keptCount > 0 ? 'primary' : 'secondary'}
+          size="sm"
+          isDisabled={keptCount === 0}
           onClick={onExport}
-        >
-          {exporting ? t('导出中…', 'Exporting…') : t('导出已选', 'Export selected')}
-        </button>
+        />
       )}
       <button className="topbar__help" onClick={onHelp} aria-label={t('键盘快捷键', 'Keyboard shortcuts')}
         title={t('键盘快捷键（?）', 'Keyboard shortcuts (?)')}>?</button>

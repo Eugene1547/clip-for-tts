@@ -28,16 +28,11 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
 }
 
-// 打包后静态资源在 resources/ 下；开发时直接读仓库源文件
-function boardDir(): string {
+// 打包后静态资源在 resources/ 下；开发时直接读仓库源文件。
+// 任务台与复核页同为 review-ui 双入口构建产物（board.html / index.html）。
+function uiDist(): string {
   return app.isPackaged
-    ? path.join(process.resourcesPath, 'board')
-    : path.join(import.meta.dirname, '../../src/board')
-}
-
-function reviewDist(): string {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, 'review-ui')
+    ? path.join(process.resourcesPath, 'ui')
     : path.join(import.meta.dirname, '../../../review-ui/dist')
 }
 
@@ -104,23 +99,17 @@ async function handleReview(taskId: string, rest: string, request: Request): Pro
     const manifest = await loadTaskManifest(taskId)
     return json(manifest)
   }
-  if (rest === 'api/export' && request.method === 'POST') {
-    // 复核页"导出已选"：导出当前已保留的截图，完成后直接打开导出目录
-    const result = await exportTaskImages(taskId, [])
-    await shell.openPath(result.export_dir)
-    return json(result)
-  }
   if (rest.startsWith('keyframes/')) {
     const p = safeJoin(path.join(taskDirOf(taskId), 'keyframes'), decodeURIComponent(rest.slice('keyframes/'.length)))
     return p ? file(p) : json({ detail: 'not found' }, 404)
   }
   if (rest.startsWith('assets/')) {
-    const p = safeJoin(path.join(reviewDist(), 'assets'), rest.slice('assets/'.length))
+    const p = safeJoin(path.join(uiDist(), 'assets'), rest.slice('assets/'.length))
     return p ? file(p) : json({ detail: 'not found' }, 404)
   }
   requireTask(taskId)
-  // 主题与语言由 review-ui 自己从 localStorage 读取（同源共享），无需注入
-  return file(path.join(reviewDist(), 'index.html'))
+  // 主题与语言由前端自己从 localStorage 读取（同源共享），无需注入
+  return file(path.join(uiDist(), 'index.html'))
 }
 
 // ---------- 路由分发 ----------
@@ -130,10 +119,12 @@ async function route(request: Request): Promise<Response> {
   const p = decodeURI(url.pathname)
   const method = request.method
 
-  // 任务台页面与静态资源
-  if (p === '/' || p === '/index.html') return file(path.join(boardDir(), 'index.html'))
-  if (p.startsWith('/static/')) {
-    const sp = safeJoin(boardDir(), p.slice('/static/'.length))
+  // 任务台页面与共享静态资源（board.html 的相对引用会落在 /assets/ 下）
+  if (p === '/' || p === '/index.html' || p === '/board.html') {
+    return file(path.join(uiDist(), 'board.html'))
+  }
+  if (p.startsWith('/assets/')) {
+    const sp = safeJoin(path.join(uiDist(), 'assets'), p.slice('/assets/'.length))
     return sp ? file(sp) : json({ detail: 'not found' }, 404)
   }
 

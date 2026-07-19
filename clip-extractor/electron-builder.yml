@@ -6,10 +6,8 @@ files:
   - out/**
   - "!node_modules/**/{*.md,*.map,LICENSE*,test,tests,docs}"
 extraResources:
-  - from: src/board
-    to: board
   - from: ../review-ui/dist
-    to: review-ui
+    to: ui
 asarUnpack:
   - node_modules/ffmpeg-static/**
   - node_modules/sharp/**
@@ -18,4 +16,10 @@ mac:
   target:
     - dmg
   category: public.app-category.developer-tools
-  identity: null
+  icon: build/icon.png
+  # 不设 identity：electron-builder 自动挑钥匙串里的 "Developer ID Application" 证书
+  hardenedRuntime: true          # 公证必需
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true                 # Team ID 由 APPLE_TEAM_ID 环境变量提供（V2H4YPJJ79）

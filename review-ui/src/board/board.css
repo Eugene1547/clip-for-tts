@@ -1,0 +1,11 @@
+/* 任务台的少量补充样式：品牌标题三色。其余视觉全部来自 Astryx 组件与主题令牌。
+   导出弹层的网格样式随 ExportDialog 组件引入（ExportDialog.css），两入口共用。 */
+
+.board-page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+
+.brand-title .brand-c { color: #fe2954; }
+.brand-title .brand-i { color: #2cf5ec; }

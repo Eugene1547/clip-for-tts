@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CLIP FOR TTS</title>
+    <script>
+      // 首帧前解析主题与语言（clip.theme / clip.lang），避免暗色下白屏闪烁；
+      // 挂载后由 Astryx 根 Theme 接管并保持同步（同样写 data-theme）。
+      (function () {
+        var s = localStorage.getItem('clip.theme');
+        var dark = s === 'dark' || (s !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (localStorage.getItem('clip.lang') === 'en') document.documentElement.lang = 'en';
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/board-BQVeQpeQ.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/ExportDialog-IW3HOFBR.js">
+    <link rel="stylesheet" crossorigin href="./assets/ExportDialog-MVPidi3f.css">
+    <link rel="stylesheet" crossorigin href="./assets/board-_z8Kk-Mp.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

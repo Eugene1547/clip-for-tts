@@ -8,6 +8,7 @@ import Filmstrip from './components/Filmstrip'
 import Panel from './components/Panel'
 import ShortcutHelp from './components/ShortcutHelp'
 import { FullState } from './components/FullState'
+import ExportDialog from './ExportDialog'
 import { t } from './i18n'
 
 export type SaveState = 'saved' | 'saving' | 'error'
@@ -22,6 +23,8 @@ const emptyReview = (): Review => ({ status: null, labels: [] })
 // 挂在任务台 /review/{task_id}/ 下时提供"返回任务台"导航；
 // review.py 单目录模式（根路径）没有可返回的工作台，隐藏导航。
 const CONSOLE_URL = /^\/review\/[^/]+\/?$/.test(window.location.pathname) ? '/' : null
+// 任务台模式下从 /review/{task_id}/ 解析任务 id，供导出弹层使用
+const TASK_ID = window.location.pathname.match(/^\/review\/([^/]+)/)?.[1] ?? ''
 
 export default function App() {
   const [manifest, setManifest] = useState<Manifest | null>(null)
@@ -29,7 +32,7 @@ export default function App() {
   const [idx, setIdx] = useState(0)
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [helpOpen, setHelpOpen] = useState(false)
-  const [exporting, setExporting] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
 
   // 键盘事件可能在 React 重新渲染前连续到达，闭包状态会过期；
   // 当前索引与 manifest 以 ref 为权威值同步读写，state 只负责驱动渲染。
@@ -76,20 +79,6 @@ export default function App() {
     window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(doSave, 600)
   }, [doSave])
-
-  // 导出当前已保留的截图（任务台模式下由宿主提供 api/export，成功后宿主自动打开导出目录）
-  const doExport = useCallback(() => {
-    setExporting(true)
-    fetch('api/export', { method: 'POST' })
-      .then(async (r) => {
-        if (!r.ok) {
-          const detail = (await r.json().catch(() => ({} as { detail?: string }))).detail
-          throw new Error(detail || t(`导出失败（HTTP ${r.status}）`, `Export failed (HTTP ${r.status})`))
-        }
-      })
-      .catch((e) => window.alert(String(e.message ?? e)))
-      .finally(() => setExporting(false))
-  }, [])
 
   const goto = useCallback((i: number) => {
     const total = manifestRef.current?.keyframes.length ?? 0
@@ -197,10 +186,9 @@ export default function App() {
         total={total}
         saveState={saveState}
         consoleUrl={CONSOLE_URL}
-        allDone={processed === total}
         keptCount={keptCount}
-        exporting={exporting}
-        onExport={doExport}
+        allDone={processed === total}
+        onExport={() => setExportOpen(true)}
         onRetry={doSave}
         onHelp={() => setHelpOpen(true)}
       />
@@ -219,6 +207,10 @@ export default function App() {
         newLabelRef={newLabelRef}
       />
       <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {exportOpen && TASK_ID && (
+        <ExportDialog taskId={TASK_ID} taskName={manifest.source_video} t={t}
+          onClose={() => setExportOpen(false)} />
+      )}
     </div>
   )
 }

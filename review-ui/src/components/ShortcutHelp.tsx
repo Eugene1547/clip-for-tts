@@ -24,7 +24,12 @@ export default function ShortcutHelp({ open, onClose }: { open: boolean; onClose
   }, [open])
 
   return (
-    <dialog className="help" ref={ref} onClose={onClose}>
+    <dialog
+      className="help"
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => { if (e.target === ref.current) onClose() }}
+    >
       <h2>{t('键盘快捷键', 'Keyboard shortcuts')}</h2>
       <table>
         <tbody>

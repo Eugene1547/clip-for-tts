@@ -42,6 +42,12 @@ function createWindow(): void {
 app.whenReady().then(() => {
   console.log(`本地存储区：${DATA_DIR}`)
   console.log(`默认导出区：${EXPORT_DIR}`)
+  // 打包后 Dock 图标由 electron-builder 的 build/icon.png 提供；开发模式手动设置以便预览
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    try {
+      app.dock?.setIcon(path.join(import.meta.dirname, '../../build/icon.png'))
+    } catch { /* 图标缺失不影响启动 */ }
+  }
   installAppProtocol()
   registerIpc()
   recoverOrphanTasks()

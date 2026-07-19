@@ -68,8 +68,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-button { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
-button:disabled { cursor: default; }
+/* 手写复核界面的按钮复位；排除 Astryx 按钮，否则会抹掉它的填充/描边 */
+button:not(.astryx-button) { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
+button:disabled:not(.astryx-button) { cursor: default; }
 
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm); }
@@ -121,28 +122,6 @@ button:disabled { cursor: default; }
 }
 .topbar__back:hover { background: var(--surface); color: var(--ink); }
 
-/* 导出已选：置灰（没保留） / 描边（有保留未复核完） / 实色（全部处理完） */
-.topbar__export {
-  background: transparent;
-  border: 1px solid var(--primary);
-  color: var(--primary);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  padding: var(--s1) var(--s4);
-  border-radius: var(--radius-sm);
-  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
-}
-.topbar__export:hover:not(:disabled) { background: var(--primary-soft); }
-.topbar__export:disabled {
-  border-color: var(--line);
-  color: var(--muted);
-  background: var(--surface);
-  cursor: default;
-  opacity: 0.7;
-}
-.topbar__export--solid { background: var(--primary); color: oklch(1 0 0); }
-.topbar__export--solid:hover:not(:disabled) { background: var(--primary-hover); }
 
 .topbar__progress {
   display: flex;

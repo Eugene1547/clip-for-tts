@@ -1,0 +1,40 @@
+/* CLIP FOR TTS 对 Astryx 的定制覆盖。
+   本文件不放进 @layer，因此始终胜过 Astryx 的 astryx-base / astryx-theme 层，
+   无需 !important。品牌红 #FE2954 仍是 accent（logo、选中态、进度条），
+   大号实色按钮按产品要求改用近黑「墨色」；深色模式下反相为近白以保证对比。 */
+
+/* 主实色按钮 → 墨色（非纯黑）；深色模式反相 */
+.astryx-button.primary {
+  background: #1a1a1a;
+  border-color: #1a1a1a;
+  color: #fff;
+}
+.astryx-button.primary:hover { background: #333; border-color: #333; }
+:root[data-theme='dark'] .astryx-button.primary {
+  background: #f2f2f2;
+  border-color: #f2f2f2;
+  color: #111;
+}
+:root[data-theme='dark'] .astryx-button.primary:hover { background: #dcdcdc; border-color: #dcdcdc; }
+
+/* 复核页 app.css 里有 * { margin: 0 }，会抹掉原生 <dialog> 靠 margin:auto 的居中，
+   导致弹层跑到左上角。这里用更高优先级选择器把居中补回来（两入口共用，无副作用）。 */
+.astryx-dialog { margin: auto; }
+
+/* 待复核(warning)徽标：浅色模式用白字，与复核完成(success)一致；
+   深色模式作用域外，两者都保持 Astryx 默认的深色字。 */
+:root[data-theme='light'] .astryx-badge.warning { color: #fff; }
+
+/* 语言切换：中 / EN 等宽，视觉一致 */
+.astryx-segmented-control-item {
+  min-width: 44px;
+  justify-content: center;
+}
+
+/* 上传拖拽框：任何交互态都不用主题色（与搜索框等表单一致）。
+   Astryx 的红边框来自 var(--color-accent)（hover/focus/active/拖拽 时经 --indicator-color 生效），
+   在拖拽框作用域内把 --color-accent 直接改成中性色，一次性消除所有状态的红——
+   比逐个 :hover/:focus 覆盖更稳，不受伪类优先级 / 层叠层影响。 */
+.astryx-file-input.dropzone {
+  --color-accent: var(--color-border-emphasized);
+}
