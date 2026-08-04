@@ -69,8 +69,11 @@ body {
 }
 
 /* 手写复核界面的按钮复位；排除 Astryx 按钮，否则会抹掉它的填充/描边 */
-button:not(.astryx-button) { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
-button:disabled:not(.astryx-button) { cursor: default; }
+/* 按钮重置。否定条件包在 :where() 里保持零权重——否则 :not(.astryx-button) 会给这条
+   带上类级权重(0,1,1)，反过来压住 .decision / .candidate__keep 等单类名按钮样式，
+   它们的字号、字重、颜色会被 font/color 简写悄悄重置掉。 */
+button:where(:not(.astryx-button)) { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
+button:where(:not(.astryx-button)):disabled { cursor: default; }
 
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm); }
@@ -342,53 +345,36 @@ button:disabled:not(.astryx-button) { cursor: default; }
 }
 .decision__reset:hover { background: var(--surface); color: var(--ink); }
 
-/* 标签 */
-.chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* 当前截图区标题行：标题 + 「导出本张」按钮 */
+.panel__headrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  /* 下边距移到行上：行内 heading 的 margin 会把按钮一起撑歪，
+     所以那里归零、由这里补回，与其他段标题的 margin-bottom 保持一致 */
+  margin-bottom: var(--s3);
+}
+.panel__headrow .panel__heading { margin-bottom: 0; }
 
-.chip {
+.panel__export1 {
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
+  /* 上下负 margin：按钮不撑高标题行，标题与其他段的标题保持同一水平线 */
+  margin-block: -5px;
   padding: 3px var(--s3) 3px var(--s2);
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  font-size: var(--text-sm);
-  color: var(--muted);
-  background: var(--bg);
-  transition: background var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out),
-              color var(--dur) var(--ease-out);
-}
-.chip:hover { background: var(--surface); color: var(--ink); }
-.chip--on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.chip__num {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.6;
-  min-width: 10px;
-}
-
-.newlabel { display: flex; gap: var(--s2); margin-top: var(--s3); }
-.newlabel input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  font-size: var(--text-sm);
-  padding: var(--s1) var(--s3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  background: var(--bg);
-}
-.newlabel input::placeholder { color: var(--muted); }
-.newlabel input:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; border-color: transparent; }
-.newlabel button {
-  padding: var(--s1) var(--s3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--ink);
+  background: var(--bg);
+  white-space: nowrap;
+  transition: background var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out);
 }
-.newlabel button:hover { background: var(--surface); }
+.panel__export1:hover { background: var(--surface); border-color: var(--muted); }
+.panel__export1:active { transform: scale(0.98); }
+.panel__export1:disabled { color: var(--muted); cursor: default; }
 
 /* 完成横幅 */
 .donebanner {
@@ -470,6 +456,128 @@ dialog.help::backdrop { background: oklch(0.2 0.02 350 / 0.4); }
   white-space: pre-line;
 }
 .fullstate__icon { font-size: 40px; opacity: 0.5; }
+
+/* ===== 更多候选帧（被丢弃帧展开区） ===== */
+/* 与 .panel__heading 完全同款（字号/字重/颜色/字距），位置也对齐：
+   负 margin 抵消自身 padding，文字起点与「当前截图」「复核决策」一致，
+   同时留出一块可 hover 的底色区域。 */
+.candidates__toggle {
+  width: calc(100% + var(--s2) * 2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: calc(var(--s1) * -1) calc(var(--s2) * -1);
+  padding: var(--s1) var(--s2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  transition: background var(--dur) var(--ease-out);
+}
+/* hover 只给灰底，不变色（与白底按钮一致） */
+.candidates__toggle:hover { background: var(--surface); }
+.candidates__title { display: inline-flex; align-items: center; gap: var(--s2); }
+
+/* 区间补抽：拆解漏掉的快速动画帧在这里按需找回。
+   按钮 + 区间 + info 一行排开；完整说明收在 info 的 tooltip 里，不常驻占版面。 */
+.densify {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.densify__range {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.candidates__count {
+  padding: 0 var(--s2);
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.candidates__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--s2);
+  /* 与 .panel__heading 的 margin-bottom 对齐 */
+  margin-top: var(--s3);
+}
+.candidate {
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+/* 整张图是按钮：点开黑灯页放大看 */
+.candidate__open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+.candidate__img {
+  display: block;
+  width: 100%;
+  /* 候选帧基本都是手机截屏，用 390:844 竖屏比例，contain 保证不裁掉内容 */
+  aspect-ratio: 390 / 844;
+  object-fit: contain;
+  background: var(--canvas);
+}
+.candidate__time {
+  padding: 2px var(--s2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* 悬浮的「保留」：跟主实色按钮同一套墨色（见 astryx-overrides.css），hover 变浅 */
+.candidate__keep {
+  position: absolute;
+  top: var(--s1);
+  right: var(--s1);
+  padding: 3px var(--s2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: #1a1a1a;
+  color: #fff;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  box-shadow: var(--shadow-sm);
+  transition: opacity var(--dur) var(--ease-out), background var(--dur) var(--ease-out);
+}
+.candidate:hover .candidate__keep,
+.candidate__keep:focus-visible { opacity: 1; }
+.candidate__keep:hover { background: #333; }
+.candidate__keep:disabled { background: var(--muted); cursor: default; opacity: 1; }
+
+:root[data-theme='dark'] .candidate__keep { background: #f2f2f2; color: #111; }
+:root[data-theme='dark'] .candidate__keep:hover { background: #dcdcdc; }
+
+/* 黑灯页底部说明行：时间 + 保留按钮 */
+.lightcap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.lightcap__time { font-variant-numeric: tabular-nums; }
 
 /* ===== 响应式：窄屏面板下移 ===== */
 @media (max-width: 860px) {

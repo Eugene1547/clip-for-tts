@@ -2,7 +2,6 @@ export type ReviewStatus = 'kept' | 'rejected'
 
 export interface Review {
   status: ReviewStatus | null
-  labels: string[]
 }
 
 export interface Keyframe {
@@ -12,26 +11,23 @@ export interface Keyframe {
   review?: Review
 }
 
+// 候选帧（图片都在任务 frames/ 目录）。
+// unstable = 稳定帧过滤丢弃的（疑似快速动画/转场，含场景检测抓到的精确转场瞬间）
+// dense    = 复核页「在这段再抽」按需补抽出来的（拆解时压根没采到的那些）
+export type DropReason = 'unstable' | 'dense'
+export interface DroppedFrame {
+  filename: string
+  timestamp: number
+  phash: string
+  reason: DropReason
+}
+
 export interface Manifest {
   manifest_version: string
   source_video: string
   generated_at?: string
   params?: Record<string, number>
   stats?: Record<string, number>
-  label_set?: string[]
   keyframes: Keyframe[]
+  dropped_frames?: DroppedFrame[]
 }
-
-/** 预置页面类型标签；manifest.label_set 里的自定义标签会合并进来 */
-export const PRESET_LABELS = [
-  '首页',
-  '搜索',
-  '商品列表',
-  '商品详情',
-  '购物车',
-  '结算支付',
-  '订单',
-  '登录注册',
-  '个人中心',
-  '弹窗浮层',
-]

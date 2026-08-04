@@ -1,36 +1,36 @@
-import { useState, type RefObject } from 'react'
-import type { Keyframe, ReviewStatus } from '../types'
+import { Icon } from '@astryxdesign/core/Icon'
+import type { DroppedFrame, Keyframe, ReviewStatus } from '../types'
 import { formatTime } from '../api'
 import { CheckIcon, XIcon } from '../icons'
 import { t } from '../i18n'
+import Candidates from './Candidates'
 
 interface Props {
   keyframe: Keyframe
-  labelSet: string[]
   allDone: boolean
   consoleUrl: string | null
   keptCount: number
   total: number
+  candidates: DroppedFrame[]
+  promoting: string | null
+  exportingOne: boolean
+  densifying: boolean
+  densified: boolean
+  rangeTo: number | null
   onStatus: (s: ReviewStatus | null, advance: boolean) => void
-  onToggleLabel: (label: string) => void
-  onAddLabel: (label: string) => void
-  newLabelRef: RefObject<HTMLInputElement | null>
+  onPromote: (d: DroppedFrame) => void
+  onExportSingle?: () => void
+  onDensify?: () => void
 }
 
 export default function Panel({
-  keyframe, labelSet, allDone, consoleUrl, keptCount, total,
-  onStatus, onToggleLabel, onAddLabel, newLabelRef,
+  keyframe, allDone, consoleUrl, keptCount, total,
+  candidates, promoting, exportingOne, densifying, densified, rangeTo,
+  onStatus, onPromote, onExportSingle, onDensify,
 }: Props) {
-  const [draft, setDraft] = useState('')
   const review = keyframe.review
   const source = keyframe.filename.includes('_scene') ? t('场景检测', 'Scene change')
     : keyframe.filename.includes('_interval') ? t('间隔抽帧', 'Interval') : '—'
-
-  const submitLabel = () => {
-    onAddLabel(draft)
-    setDraft('')
-    newLabelRef.current?.blur()
-  }
 
   return (
     <aside className="panel">
@@ -43,7 +43,15 @@ export default function Panel({
       )}
 
       <section className="panel__section">
-        <h2 className="panel__heading">{t('当前截图', 'Current screenshot')}</h2>
+        <div className="panel__headrow">
+          <h2 className="panel__heading">{t('当前截图', 'Current screenshot')}</h2>
+          {onExportSingle && (
+            <button className="panel__export1" onClick={onExportSingle} disabled={exportingOne}>
+              <Icon icon="arrowDown" size="xsm" color="inherit" />
+              {exportingOne ? t('导出中…', 'Exporting…') : t('导出本张', 'Export this')}
+            </button>
+          )}
+        </div>
         <dl className="meta">
           <dt>{t('时间点', 'Timestamp')}</dt><dd>{formatTime(keyframe.timestamp)}</dd>
           <dt>{t('来源', 'Source')}</dt><dd>{source}</dd>
@@ -76,43 +84,21 @@ export default function Panel({
         </div>
       </section>
 
-      <section className="panel__section">
-        <h2 className="panel__heading">{t('页面标签', 'Page labels')}</h2>
-        <div className="chips" role="group" aria-label={t('页面类型标签', 'Page type labels')}>
-          {labelSet.map((label, i) => {
-            const on = review?.labels.includes(label) ?? false
-            return (
-              <button
-                key={label}
-                className={`chip${on ? ' chip--on' : ''}`}
-                onClick={() => onToggleLabel(label)}
-                aria-pressed={on}
-              >
-                {i < 9 && <span className="chip__num" aria-hidden>{i + 1}</span>}
-                {label}
-              </button>
-            )
-          })}
-        </div>
-        <form className="newlabel" onSubmit={(e) => { e.preventDefault(); submitLabel() }}>
-          <input
-            ref={newLabelRef}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={t('新建标签，回车添加（N）', 'New label, Enter to add (N)')}
-            aria-label={t('新建标签', 'New label')}
-            maxLength={20}
-            onKeyDown={(e) => { if (e.key === 'Escape') (e.target as HTMLElement).blur() }}
-          />
-          <button type="submit" disabled={!draft.trim()}>{t('添加', 'Add')}</button>
-        </form>
-      </section>
+      <Candidates
+        items={candidates}
+        promoting={promoting}
+        densifying={densifying}
+        densified={densified}
+        rangeFrom={keyframe.timestamp}
+        rangeTo={rangeTo}
+        onPromote={onPromote}
+        onDensify={onDensify}
+      />
 
       <footer className="panel__foot" aria-hidden>
         <span><kbd>⏎</kbd> {t('保留', 'Keep')}</span>
         <span><kbd>X</kbd> {t('剔除', 'Reject')}</span>
         <span><kbd>←</kbd><kbd>→</kbd> {t('切换', 'Navigate')}</span>
-        <span><kbd>1</kbd>–<kbd>9</kbd> {t('打标', 'Label')}</span>
         <span><kbd>?</kbd> {t('全部快捷键', 'All shortcuts')}</span>
       </footer>
     </aside>

@@ -1,16 +1,18 @@
 {
   "name": "clip-extractor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "录屏拆解工具：把 App 操作录屏拆解成去重后的页面截图，人工复核打标",
   "main": "out/main/index.js",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build:ui": "npm --prefix ../review-ui run build",
+    "build": "npm run build:ui && electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json",
-    "dist": "electron-vite build && electron-builder --mac",
-    "dist:dir": "electron-vite build && electron-builder --dir"
+    "dist": "npm run build && electron-builder --mac",
+    "dist:local": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac zip --config.mac.notarize=false",
+    "dist:dir": "npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir --config.mac.notarize=false"
   },
   "dependencies": {
     "ffmpeg-static": "^5.2.0",

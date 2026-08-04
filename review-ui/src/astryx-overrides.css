@@ -17,6 +17,11 @@
 }
 :root[data-theme='dark'] .astryx-button.primary:hover { background: #dcdcdc; border-color: #dcdcdc; }
 
+/* 候选帧放大查看：默认遮罩 0.5 偏亮，看截图细节时背景干扰大，压到 0.75 做「黑灯」效果 */
+.astryx-lightbox::backdrop {
+  background: rgba(0, 0, 0, 0.75);
+}
+
 /* 复核页 app.css 里有 * { margin: 0 }，会抹掉原生 <dialog> 靠 margin:auto 的居中，
    导致弹层跑到左上角。这里用更高优先级选择器把居中补回来（两入口共用，无副作用）。 */
 .astryx-dialog { margin: auto; }

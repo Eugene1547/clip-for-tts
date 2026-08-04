@@ -9,3 +9,16 @@
 
 .brand-title .brand-c { color: #fe2954; }
 .brand-title .brand-i { color: #2cf5ec; }
+
+/* 版本号：固定在视口右下角，低存在感 */
+.board-version {
+  position: fixed;
+  right: 14px;
+  bottom: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary, var(--color-text-secondary));
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
+}

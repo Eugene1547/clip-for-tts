@@ -15,6 +15,8 @@ export async function computeHashes(frames: Frame[]): Promise<bigint[]> {
 export interface StableResult {
   stableFrames: Frame[]
   stableHashes: bigint[]
+  droppedFrames: Frame[]   // 被判为转场/加载中而丢弃的帧（快速动画帧多落在这里）
+  droppedHashes: bigint[]
   droppedCount: number
   rescuedCount: number
 }
@@ -34,6 +36,8 @@ export async function filterStable(
 ): Promise<StableResult> {
   const stableFrames: Frame[] = []
   const stableHashes: bigint[] = []
+  const droppedFrames: Frame[] = []
+  const droppedHashes: bigint[] = []
   let rescued = 0
   const n = frames.length
 
@@ -58,14 +62,22 @@ export async function filterStable(
     if (stable) {
       stableFrames.push(frames[i])
       stableHashes.push(h)
+    } else {
+      droppedFrames.push(frames[i])
+      droppedHashes.push(h)
     }
   }
-  return { stableFrames, stableHashes, droppedCount: n - stableFrames.length, rescuedCount: rescued }
+  return {
+    stableFrames, stableHashes, droppedFrames, droppedHashes,
+    droppedCount: n - stableFrames.length, rescuedCount: rescued,
+  }
 }
 
 export interface DedupResult {
   keptFrames: Frame[]
   keptHashes: bigint[]
+  droppedFrames: Frame[]   // 与上一张保留帧近似而丢弃的重复帧
+  droppedHashes: bigint[]
   droppedCount: number
 }
 
@@ -73,13 +85,20 @@ export interface DedupResult {
 export function dedupAdjacent(frames: Frame[], hashes: bigint[], hashDistanceMax: number): DedupResult {
   const keptFrames: Frame[] = []
   const keptHashes: bigint[] = []
+  const droppedFrames: Frame[] = []
+  const droppedHashes: bigint[] = []
   for (let i = 0; i < frames.length; i++) {
     const h = hashes[i]
     if (keptHashes.length && hashDistance(h, keptHashes[keptHashes.length - 1]) <= hashDistanceMax) {
+      droppedFrames.push(frames[i])
+      droppedHashes.push(h)
       continue
     }
     keptFrames.push(frames[i])
     keptHashes.push(h)
   }
-  return { keptFrames, keptHashes, droppedCount: frames.length - keptFrames.length }
+  return {
+    keptFrames, keptHashes, droppedFrames, droppedHashes,
+    droppedCount: frames.length - keptFrames.length,
+  }
 }

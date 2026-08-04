@@ -6,17 +6,28 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { DATA_DIR, EXPORT_DIR } from './config'
 import { runPipeline } from './pipeline/extract'
+import { extractRange } from './pipeline/ffmpeg'
+import { computeHash, hashToHex } from './pipeline/phash'
 import {
   Task, getTask, insertTask, listTasks, removeTask, taskDirOf, updateTask,
 } from './taskStore'
 
 export const MARKETS = new Set(['GLOBAL', 'US', 'UK', 'EU', 'JP', 'DE'])
 export const FLOWS = new Set(['下单流程', '售后流程', '搜索流程', '直播间流程', '未指定'])
-export const ALLOWED_EXT = new Set(['.mp4', '.mov'])
+export const ALLOWED_EXT = new Set(['.mp4', '.mov', '.gif'])
 
 // 拆解参数。真实 App 录屏常有轮播 banner/滑动浏览，稳定帧阈值放宽到 28
 // 多留候选给人工复核（见仓库 README「调参提示」）。
 const EXTRACT_PARAMS = { stableDistance: 28 }
+
+// GIF 通常只有几秒、帧率低：2s 的间隔兜底几乎抽不到帧，主要靠场景检测。
+// 因此把间隔调小到 0.5s、场景阈值略降到 0.25 多抓候选，稳定帧阈值沿用 28（多留交人工）。
+const GIF_EXTRACT_PARAMS = { stableDistance: 28, interval: 0.5, sceneThreshold: 0.25 }
+
+// 按输入类型选拆解参数：GIF 用更激进的短片默认值，视频用常规值。
+function extractParamsFor(videoPath: string) {
+  return path.extname(videoPath).toLowerCase() === '.gif' ? GIF_EXTRACT_PARAMS : EXTRACT_PARAMS
+}
 
 export class TaskError extends Error {
   constructor(public status: number, message: string) {
@@ -57,7 +68,7 @@ async function processTask(taskId: string): Promise<void> {
     const video = await findVideo(taskDir)
     if (!video) throw new Error('找不到已上传的视频文件')
     const stats = await runPipeline(video, taskDir, {
-      ...EXTRACT_PARAMS,
+      ...extractParamsFor(video),
       progress: (pct) => updateTask(taskId, { progress: pct }),
     })
     updateTask(taskId, {
@@ -82,7 +93,7 @@ export interface CreateTaskInput {
 
 export async function createTask(input: CreateTaskInput): Promise<Task> {
   const ext = path.extname(input.filePath || '').toLowerCase()
-  if (!ALLOWED_EXT.has(ext)) throw new TaskError(400, '只支持 mp4 / mov 文件')
+  if (!ALLOWED_EXT.has(ext)) throw new TaskError(400, '只支持 mp4 / mov / gif 文件')
   try {
     await fsp.access(input.filePath, fs.constants.R_OK)
   } catch {
@@ -121,6 +132,33 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   insertTask(task)
   enqueue(taskId)
   return task
+}
+
+/**
+ * 区间补抽（复核页「在这段再抽」）：在 [from, to) 内按 step 秒密集抽帧，
+ * 落进任务的 frames/ 并算好 pHash 返回，供前端作为候选帧展示 / 救回。
+ * 不改 keyframes/ 和 manifest（写 manifest 由前端统一做）。
+ */
+export async function densifyTaskRange(
+  taskId: string, from: number, to: number, step = 0.2,
+): Promise<Array<{ filename: string; timestamp: number; phash: string; reason: 'dense' }>> {
+  requireTask(taskId)
+  const taskDir = taskDirOf(taskId)
+  const video = await findVideo(taskDir)
+  if (!video) throw new TaskError(404, '找不到该任务的源视频')
+  if (!(to > from)) throw new TaskError(400, '补抽区间不合法')
+
+  const frames = await extractRange(video, path.join(taskDir, 'frames'), from, to, step)
+  const out = []
+  for (const f of frames) {
+    out.push({
+      filename: path.basename(f.path),
+      timestamp: Number(f.timestamp.toFixed(3)),
+      phash: hashToHex(await computeHash(f.path)),
+      reason: 'dense' as const,
+    })
+  }
+  return out
 }
 
 export function requireTask(taskId: string): Task {
@@ -216,4 +254,36 @@ export async function exportTaskImages(
     throw new TaskError(400, '选中的图片文件不存在')
   }
   return { ok: true, count: exported.length, export_dir: exportDir, files: exported }
+}
+
+async function uniqueFile(parent: string, stem: string, ext: string): Promise<string> {
+  let candidate = path.join(parent, `${stem}${ext}`)
+  for (let i = 2; i < 1000; i++) {
+    if (!fs.existsSync(candidate)) return candidate
+    candidate = path.join(parent, `${stem}-${i}${ext}`)
+  }
+  throw new TaskError(500, '无法创建唯一导出文件名')
+}
+
+// 导出单张截图：任意复核状态都可导（复核页「导出本张」），直接从任务 keyframes/
+// 复制一个文件到导出目录，不另建子文件夹。文件名用「任务名-原文件名」，重名自动加序号。
+export async function exportSingleImage(
+  taskId: string, filename: string,
+): Promise<{ ok: true; export_dir: string; file: string }> {
+  const task = requireTask(taskId)
+  if (task.status !== 'reviewed' && task.status !== 'pending_review') {
+    throw new TaskError(400, '拆解完成后才能导出图片')
+  }
+  if (!filename || filename.includes('/') || filename.includes('\\') || filename.includes('..')) {
+    throw new TaskError(400, '文件名不合法')
+  }
+  const src = path.join(taskDirOf(taskId), 'keyframes', filename)
+  if (!fs.existsSync(src)) throw new TaskError(404, '图片不存在')
+
+  await fsp.mkdir(EXPORT_DIR, { recursive: true })
+  const ext = path.extname(filename).toLowerCase() || '.jpg'
+  const stem = safeExportName(`${task.name}-${path.basename(filename, path.extname(filename))}`)
+  const dest = await uniqueFile(EXPORT_DIR, stem, ext)
+  await fsp.copyFile(src, dest)
+  return { ok: true, export_dir: EXPORT_DIR, file: path.basename(dest) }
 }

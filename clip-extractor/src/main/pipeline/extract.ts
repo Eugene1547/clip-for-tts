@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { extractFrames, extractProbe } from './ffmpeg'
 import { computeHash, computeHashes, filterStable, dedupAdjacent } from './dedup'
-import { buildManifest, writeManifest } from './manifest'
+import { buildManifest, writeManifest, type DroppedInput } from './manifest'
 
 // 嫌疑帧二次验证：抽取 t + PROBE_DELTA 秒的探针帧比对（视频末尾则向前取）
 const PROBE_DELTA = 0.5
@@ -86,13 +86,20 @@ export async function runPipeline(
   } finally {
     await fsp.rm(probeTmp, { recursive: true, force: true })
   }
-  const { stableFrames, stableHashes, droppedCount: unstableDropped, rescuedCount: rescued } = stableResult
+  const {
+    stableFrames, stableHashes,
+    droppedFrames: unstableFrames, droppedHashes: unstableHashes,
+    droppedCount: unstableDropped, rescuedCount: rescued,
+  } = stableResult
   log(`      丢弃不稳定帧 ${unstableDropped} 张（探针验证救回 ${rescued} 张），剩 ${stableFrames.length} 张`)
   report(85)
 
   // 3. 相邻帧去重
   log(`[3/4] 相邻帧去重中（pHash 距离阈值 ${hashDistance}）...`)
-  const { keptFrames, keptHashes, droppedCount: dupDropped } = dedupAdjacent(stableFrames, stableHashes, hashDistance)
+  // 去重丢弃的帧不进候选（近似重复，冗余），只取计数写 stats
+  const {
+    keptFrames, keptHashes, droppedCount: dupDropped,
+  } = dedupAdjacent(stableFrames, stableHashes, hashDistance)
   for (const f of keptFrames) {
     await fsp.copyFile(f.path, path.join(keyframesDir, path.basename(f.path)))
   }
@@ -116,7 +123,12 @@ export async function runPipeline(
     duplicate_dropped: dupDropped,
     kept: keptFrames.length,
   }
-  const manifest = buildManifest(videoPath, keptFrames, keptHashes, params, stats as unknown as Record<string, number>)
+  // 候选帧（图片仍在 frames/）：只记稳定帧过滤丢弃的那批——它们是疑似快速动画/转场，
+  // 正是最容易被误删、又最该交人工看的。相邻去重丢弃的是近似重复，冗余不记。
+  const dropped: DroppedInput[] = unstableFrames.map(
+    (frame, i) => ({ frame, hash: unstableHashes[i], reason: 'unstable' as const }))
+  const manifest = buildManifest(
+    videoPath, keptFrames, keptHashes, params, stats as unknown as Record<string, number>, dropped)
   await writeManifest(manifest, manifestPath)
   report(100)
 

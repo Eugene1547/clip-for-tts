@@ -15,9 +15,9 @@ type T = (zh: string, en: string) => string
 
 interface ManifestKeyframe {
   filename: string
-  review?: { status: 'kept' | 'rejected' | null; labels: string[] }
+  review?: { status: 'kept' | 'rejected' | null }
 }
-interface ExportItem { filename: string; labels: string; selected: boolean }
+interface ExportItem { filename: string; selected: boolean }
 
 async function postJson(url: string, body: unknown, fallback: string): Promise<Record<string, unknown>> {
   const res = await fetch(url, {
@@ -47,7 +47,6 @@ export default function ExportDialog({ taskId, taskName, t, onClose }: {
         .filter((k) => k.review?.status === 'kept')
         .map((k) => ({
           filename: k.filename,
-          labels: (k.review?.labels ?? []).join('、'),
           selected: true,
         }))))
       .catch(() => setError(t('读取复核结果失败，请稍后重试。', 'Failed to load review results, try again.')))
@@ -107,7 +106,7 @@ export default function ExportDialog({ taskId, taskName, t, onClose }: {
                   className={`exportitem${item.selected ? '' : ' exportitem--off'}`}
                   onClick={() => setItems((cur) =>
                     cur!.map((x, j) => (j === i ? { ...x, selected: !x.selected } : x)))}
-                  title={item.labels || t('未打标签', 'Unlabeled')}
+                  title={item.filename}
                 >
                   <img src={`/review/${taskId}/keyframes/${encodeURIComponent(item.filename)}`}
                     alt="" loading="lazy" />

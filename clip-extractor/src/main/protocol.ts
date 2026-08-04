@@ -8,8 +8,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { EXPORT_DIR } from './config'
 import {
-  TaskError, createTask, deleteTask, exportTaskImages, listTasks,
-  loadTaskManifest, requireTask, retryTask,
+  TaskError, createTask, deleteTask, densifyTaskRange, exportSingleImage, exportTaskImages,
+  listTasks, loadTaskManifest, requireTask, retryTask,
 } from './tasks'
 import { taskDirOf, updateTask } from './taskStore'
 
@@ -93,14 +93,56 @@ async function putManifest(taskId: string, request: Request): Promise<Response> 
   return json({ ok: true })
 }
 
+/** 把 frames/ 里被丢弃的候选帧复制进 keyframes/，使其成为正式关键帧。前端随后把它写进 manifest。 */
+async function promoteFrame(taskId: string, request: Request): Promise<Response> {
+  requireTask(taskId)
+  let body: { filename?: string }
+  try {
+    body = await request.json()
+  } catch {
+    return json({ detail: 'invalid json' }, 400)
+  }
+  const name = decodeURIComponent(body.filename || '')
+  const src = safeJoin(path.join(taskDirOf(taskId), 'frames'), name)
+  const dest = safeJoin(path.join(taskDirOf(taskId), 'keyframes'), name)
+  if (!src || !dest) return json({ detail: 'invalid filename' }, 400)
+  try {
+    await fsp.mkdir(path.dirname(dest), { recursive: true })
+    await fsp.copyFile(src, dest)
+  } catch {
+    return json({ detail: '候选帧文件不存在，无法保留' }, 404)
+  }
+  return json({ ok: true })
+}
+
 async function handleReview(taskId: string, rest: string, request: Request): Promise<Response> {
   if (rest === 'api/manifest') {
     if (request.method === 'PUT') return putManifest(taskId, request)
     const manifest = await loadTaskManifest(taskId)
     return json(manifest)
   }
+  // 救回被丢弃的候选帧：把 frames/ 里的图复制进 keyframes/，之后它与普通关键帧无异（可复核、可导出）
+  if (rest === 'api/promote' && request.method === 'POST') {
+    return promoteFrame(taskId, request)
+  }
+  // 区间补抽：拆解时的稀疏采样会漏掉快速动画，这里对指定区间即时密集抽帧补候选
+  if (rest === 'api/densify' && request.method === 'POST') {
+    let body: { from?: number; to?: number; step?: number }
+    try {
+      body = await request.json()
+    } catch {
+      return json({ detail: 'invalid json' }, 400)
+    }
+    const frames = await densifyTaskRange(taskId, Number(body.from), Number(body.to), body.step)
+    return json({ ok: true, frames })
+  }
   if (rest.startsWith('keyframes/')) {
     const p = safeJoin(path.join(taskDirOf(taskId), 'keyframes'), decodeURIComponent(rest.slice('keyframes/'.length)))
+    return p ? file(p) : json({ detail: 'not found' }, 404)
+  }
+  // 被丢弃的候选帧图片（复核界面「更多候选帧」展开区读这里）
+  if (rest.startsWith('frames/')) {
+    const p = safeJoin(path.join(taskDirOf(taskId), 'frames'), decodeURIComponent(rest.slice('frames/'.length)))
     return p ? file(p) : json({ detail: 'not found' }, 404)
   }
   if (rest.startsWith('assets/')) {
@@ -144,6 +186,16 @@ async function route(request: Request): Promise<Response> {
       return json({ detail: 'invalid json' }, 400)
     }
     return json(await exportTaskImages(m[1], body.filenames ?? []))
+  }
+  m = p.match(/^\/tasks\/([^/]+)\/export-one$/)
+  if (m && method === 'POST') {
+    let body: { filename?: string }
+    try {
+      body = await request.json()
+    } catch {
+      return json({ detail: 'invalid json' }, 400)
+    }
+    return json(await exportSingleImage(m[1], body.filename ?? ''))
   }
 
   // 打开导出目录

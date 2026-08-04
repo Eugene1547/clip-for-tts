@@ -23,7 +23,10 @@ import { LangProvider, useLang, type T } from './i18n'
 import { api, type Task, type TaskStatus } from './api'
 import ExportDialog from '../ExportDialog'
 
-const VIDEO_RE = /\.(mp4|mov)$/i
+const VIDEO_RE = /\.(mp4|mov|gif)$/i
+
+// 首页右下角展示的版本号，与 package.json 保持一致
+const APP_VERSION = '0.2.0'
 
 // Astryx 没有内置日/月图标，这里用与其线性风格一致的 20px 线图标
 const iconSvg = {
@@ -234,8 +237,8 @@ function Board({ resolved, toggle }: { resolved: 'light' | 'dark'; toggle: () =>
     const skipped = incoming.length - valid.length
     if (skipped > 0) {
       toast({
-        body: t(`已忽略 ${skipped} 个不支持的文件（只支持 mp4 / mov）`,
-          `Ignored ${skipped} unsupported file(s) (mp4/mov only)`),
+        body: t(`已忽略 ${skipped} 个不支持的文件（只支持 mp4 / mov / gif）`,
+          `Ignored ${skipped} unsupported file(s) (mp4/mov/gif only)`),
         type: 'error',
       })
     }
@@ -295,8 +298,8 @@ function Board({ resolved, toggle }: { resolved: 'light' | 'dark'; toggle: () =>
               <span className="brand-c">C</span>L<span className="brand-i">I</span>P FOR TTS
             </Heading>
             <Text color="secondary">
-              By @Qun Liu ｜ {t('上传 App 操作录屏，自动拆解页面截图，人工复核打标',
-                'Upload an app screen recording, auto-split it into page screenshots, then review and label')}
+              By @Qun Liu ｜ {t('上传 App 操作录屏，自动拆解页面截图，人工复核',
+                'Upload an app screen recording, auto-split it into page screenshots, then review')}
             </Text>
           </VStack>
           <HStack gap={2} style={{ flexShrink: 0 }}>
@@ -323,10 +326,10 @@ function Board({ resolved, toggle }: { resolved: 'light' | 'dark'; toggle: () =>
           isLabelHidden
           mode="dropzone"
           isMultiple
-          accept=".mp4,.mov,video/mp4,video/quicktime"
+          accept=".mp4,.mov,.gif,video/mp4,video/quicktime,image/gif"
           value={null}
-          placeholder={t('拖拽录屏到这里，或点击选择文件（支持 mp4 / mov）',
-            'Drop a recording here, or click to choose (mp4 / mov)')}
+          placeholder={t('拖拽录屏到这里，或点击选择文件（支持 mp4 / mov / gif）',
+            'Drop a recording here, or click to choose (mp4 / mov / gif)')}
           onChange={(files) => {
             if (!files) return
             pickFiles(Array.isArray(files) ? files : [files])
@@ -384,6 +387,8 @@ function Board({ resolved, toggle }: { resolved: 'light' | 'dark'; toggle: () =>
         <ExportDialog taskId={exporting.id} taskName={exporting.name} t={t}
           onClose={() => setExporting(null)} />
       )}
+
+      <span className="board-version">v{APP_VERSION}</span>
     </div>
   )
 }

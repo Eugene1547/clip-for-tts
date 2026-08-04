@@ -1,15 +1,12 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-
 # Node dependencies
-review-ui/node_modules/
+node_modules/
+
+# Build / packaging output
+out/
+release/
 
 # Local runtime storage and generated outputs
 data/
-out/
 frames/
 keyframes/
 manifest.json
@@ -20,6 +17,7 @@ manifest.json
 # Uploaded videos and extracted images
 *.mp4
 *.mov
+*.gif
 *.jpg
 *.jpeg
 *.png

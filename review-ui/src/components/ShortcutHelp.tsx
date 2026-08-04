@@ -6,9 +6,7 @@ const SHORTCUTS: Array<[string, string, string]> = [
   ['X / ⌫', '剔除并跳到下一张', 'Reject and go to next'],
   ['← / K', '上一张', 'Previous'],
   ['→ / J', '下一张', 'Next'],
-  ['1 – 9', '给当前截图打/取消对应标签', 'Toggle the matching label'],
   ['U', '重置当前为未处理', 'Reset current to unprocessed'],
-  ['N', '聚焦新建标签输入框', 'Focus the new-label input'],
   ['?', '打开本面板', 'Open this panel'],
   ['Esc', '关闭本面板', 'Close this panel'],
 ]

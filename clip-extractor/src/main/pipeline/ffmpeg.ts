@@ -80,7 +80,7 @@ async function runPass(
       .filter((s) => s && !/deprecated/i.test(s))
     const tail = meaningful.slice(-3).join('\n').slice(-600)
     const friendly = /Invalid data|moov atom|error reading header|Invalid argument|could not/i.test(stderr)
-      ? '视频无法解码：文件可能已损坏，或不是有效的 mp4/mov 录屏。'
+      ? '文件无法解码：可能已损坏，或不是有效的 mp4 / mov / gif。'
       : ''
     throw new Error(`${friendly}ffmpeg 抽帧失败（退出码 ${code}）：${tail}`)
   }
@@ -146,6 +146,81 @@ export interface ExtractCounts {
   scene: number
   interval: number
   merged: number
+}
+
+// 按需补抽的上限：一次最多补这么多帧，超了就自动放大步长（避免长区间抽爆磁盘/内存）
+const DENSE_MAX_FRAMES = 120
+
+// 补抽时与已有帧相距小于该秒数的视为同一时刻，跳过（区间端点通常已是关键帧）
+const DENSE_MIN_GAP = 0.1
+
+/**
+ * 区间密集补抽（复核页「在这段再抽」）：在 [from, to) 内按 step 秒抽帧。
+ *
+ * 拆解时的场景检测 + 间隔兜底会漏掉快速动画（几百毫秒的礼盒动效等），
+ * 这里按需把某一段抽密，补出来的帧作为候选交人工挑。
+ * 已存在同名文件（同一时间点已抽过）的会跳过，重复点不会产生重复帧。
+ */
+export async function extractRange(
+  videoPath: string, framesDir: string, from: number, to: number,
+  step = 0.2, jpegQuality = 2,
+): Promise<Frame[]> {
+  const ffmpeg = findFfmpeg()
+  await fsp.mkdir(framesDir, { recursive: true })
+
+  const start = Math.max(0, from)
+  const span = Math.max(0, to - start)
+  if (span <= 0) return []
+  // 帧数超上限时放大步长，保证一次补抽的规模可控
+  const realStep = Math.max(step, span / DENSE_MAX_FRAMES)
+
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'extract_dense_'))
+  try {
+    // -ss/-t 放在 -i 前是输入快速定位；此时 showinfo 的 pts 从 0 重新计时，
+    // 因此真实时间戳 = start + pts。
+    const pattern = path.join(tmp, 'dense_%06d.jpg')
+    const { code, stderr } = await runFfmpeg(ffmpeg, [
+      '-hide_banner', '-nostdin',
+      '-ss', start.toFixed(3), '-t', span.toFixed(3),
+      '-i', videoPath,
+      '-vf', `fps=1/${realStep},showinfo`,
+      '-vsync', 'vfr',
+      '-q:v', String(jpegQuality),
+      pattern,
+    ])
+    if (code !== 0) {
+      const tail = stderr.split('\n').map((s) => s.trim())
+        .filter((s) => s && !/deprecated/i.test(s)).slice(-3).join('\n').slice(-600)
+      throw new Error(`补抽失败（退出码 ${code}）：${tail}`)
+    }
+
+    const timestamps = [...stderr.matchAll(PTS_RE)].map((m) => parseFloat(m[1]))
+    const files = (await fsp.readdir(tmp))
+      .filter((f) => f.startsWith('dense_') && f.endsWith('.jpg')).sort()
+    const n = Math.min(files.length, timestamps.length)
+
+    // 已有帧的时间戳（含 scene/interval/之前补过的 dense）：区间端点往往已是关键帧，
+    // 不去重就会补出一张和关键帧一模一样的图。
+    const existing = (await fsp.readdir(framesDir))
+      .map((f) => /^frame_(\d+\.\d+)s_/.exec(f))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => parseFloat(m[1]))
+
+    const out: Frame[] = []
+    for (let i = 0; i < n; i++) {
+      const ts = start + timestamps[i]
+      if (existing.some((e) => Math.abs(e - ts) < DENSE_MIN_GAP)) continue
+      const secs = ts.toFixed(3).padStart(9, '0')
+      const dest = path.join(framesDir, `frame_${secs}s_dense.jpg`)
+      if (fs.existsSync(dest)) continue
+      await moveFile(path.join(tmp, files[i]), dest)
+      existing.push(ts)
+      out.push({ timestamp: ts, path: dest, source: 'dense' })
+    }
+    return out
+  } finally {
+    await fsp.rm(tmp, { recursive: true, force: true })
+  }
 }
 
 /** 抽帧主流程：返回合并后的 Frame 列表（已落盘到 framesDir，文件名带时间戳）与计数。 */
